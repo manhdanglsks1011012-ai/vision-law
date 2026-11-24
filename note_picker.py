@@ -18,7 +18,7 @@ class NotePicker(QDialog):
         row.addWidget(self.folder,1)
         self.recursive=QCheckBox('Gồm thư mục con');self.recursive.setChecked(True);row.addWidget(self.recursive);layout.addLayout(row)
         self.exclude_existing=QCheckBox('Chỉ hiện ghi chú chưa có trên bảng');layout.addWidget(self.exclude_existing)
-        self.listing=QTreeWidget();self.listing.setHeaderLabels(['Ghi chú','Thư mục','Trạng thái']);self.listing.setRootIsDecorated(False);self.listing.setAlternatingRowColors(True)
+        self.listing=QTreeWidget();self.listing.setHeaderLabels(['Ghi chú','Thư mục','Trạng thái']);self.listing.setRootIsDecorated(False);self.listing.setAlternatingRowColors(True);self.listing.setStyleSheet('QTreeWidget { alternate-background-color:#29272e; color:#dedbe5; }')
         self.listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.listing.setSortingEnabled(True)
         self.listing.header().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch);self.listing.setColumnWidth(1,250);self.listing.setColumnWidth(2,105)
         self.rows={};self.index={}
