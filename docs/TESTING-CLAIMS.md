@@ -1,4 +1,4 @@
-# Vision law 1.1.0-test.1 — bản thử Claims 1–16
+# Vision law 1.1.0-test.2 — bản thử Claims 1–16
 
 Ngày triển khai: 2026-11-24. Nhánh: `test/claims-1-16`. Chưa phát hành hoặc thay bộ cài 1.0.0 trong menu ứng dụng.
 
@@ -60,7 +60,7 @@ Menu ứng dụng “Vision law” vẫn là 1.0.0. Chỉ chốt nâng cấp và
 ## Kiểm tra đã thực hiện
 
 - 53 unittest vượt qua trong khoảng 18 giây, gồm kiểm thử cũ đã cập nhật theo hành vi mới và 11 kiểm thử tích hợp cho đợt này.
-- Kiểm tra khởi chạy từ `launch.py --smoke-test` trong profile tạm độc lập: `SMOKE_OK 1.1.0-test.1`.
+- Kiểm tra khởi chạy từ `launch.py --smoke-test` trong profile tạm độc lập: `SMOKE_OK 1.1.0-test.2`.
 - Đã mở cửa sổ test trên desktop Linux thật, xác nhận tiêu đề `Vision law TEST` và đường dẫn vault nằm trong `.test-profile/vaults`.
 - Xác nhận binary đã cài vẫn báo `Vision law 1.0.0`; không thay launcher bản chính hoặc đăng thay đổi lên GitHub.
 
@@ -70,3 +70,14 @@ Menu ứng dụng “Vision law” vẫn là 1.0.0. Chỉ chốt nâng cấp và
 Trong “Thêm từ thư mục”, dùng ô tìm kiếm và dropdown Thư mục. Chọn “Gốc vault” và bỏ “Gồm thư mục con” để chỉ xem ghi chú nằm trực tiếp ở gốc. Bộ lọc “Chỉ hiện ghi chú chưa có trên bảng” giúp tránh chọn lại các thẻ đã có. Để thêm toàn thư mục, chọn thư mục → Chọn tất cả kết quả → Thêm. Đổi bộ lọc sẽ bỏ chọn các mục bị ẩn.
 
 Nếu cửa sổ TEST đang chạy từ trước khi sửa, đóng và mở lại bằng `./run-test.sh` để nhận giao diện này; không cần cập nhật bản chính.
+
+
+## Bổ sung: tên ghi chú thống nhất — test.2
+
+Tên trên đầu ghi chú đồng thời là tên tệp. Nhấn Enter sau khi sửa tên, hoặc chờ tự lưu, để cập nhật tệp, tab, cây thư mục, thẻ và các dẫn chiếu xác định được trên mọi bảng. Đổi bằng F2 trong cây tệp cũng cập nhật tiêu đề và giữ cửa sổ đang mở. Alias tự đặt được giữ nguyên; không tìm/thay mọi chữ trùng tên trong văn bản.
+
+Với ghi chú đã lệch tên từ phiên bản test trước, nhấn Enter tại tiêu đề hoặc lưu một lần để đồng bộ. Tên phải hợp lệ với tệp; nếu trùng tên trong cùng thư mục, app báo lỗi và không ghi đè. Bản nháp của các ghi chú đang mở được lưu trước khi đổi đường dẫn.
+
+Bản đang chạy cần đóng/mở lại để nạp mã mới; cửa sổ mới có nhãn `Vision law TEST 1.1.0-test.2`. Bản chính vẫn không đổi.
+
+Kiểm tra sau sửa đổi tên: toàn bộ 60 unittest đạt (khoảng 20 giây); kiểm tra Enter tại tiêu đề đổi tên ngay và giữ cửa sổ ghi chú đang mở.

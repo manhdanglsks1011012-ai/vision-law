@@ -15,7 +15,7 @@ class PortableReferenceTests(unittest.TestCase):
         cls.app=QApplication.instance() or QApplication([])
     def test_export_hidden_editor_merge_history_and_conflicts(self):
         with tempfile.TemporaryDirectory() as d:
-            v=Vault(d);a=v.create('A');b=v.create('B');c=v.create('C');w=Window(d);w.show()
+            v=Vault(d);a=v.create('A');b=v.create('B');c=v.create('C');w=Window(d);w.prefs.set('autosave',False);w.show()
             try:
                 w.edit(a);doc=w.documents[a];doc.input.insertPlainText('Bản nháp')
                 w.add_connection(a,b)

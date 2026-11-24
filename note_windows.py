@@ -117,11 +117,12 @@ class NoteGroup(QWidget):
             document.setFocus(Qt.FocusReason.OtherFocusReason)
             self.update_title()
     def update_title(self):
-        names=[Path(d.name).stem for d in self.documents()]
+        names=[d.card_title for d in self.documents()]
         if self.sub:self.sub.setWindowTitle(' / '.join(names) or 'Ghi chú')
         for tabs in (self.left,self.right):
             for index in range(tabs.count()):
                 document=tabs.widget(index)
+                tabs.setTabText(index,document.card_title);tabs.setTabToolTip(index,document.name)
                 button=QPushButton('×');button.setFixedSize(18,18);button.setToolTip('Đóng ghi chú')
                 button.setStyleSheet('QPushButton { padding:0; border:none; color:#9e98aa; font-size:17px; } QPushButton:hover { color:#fff; background:#4a4156; }')
                 button.clicked.connect(lambda checked=False,d=document:d.close())

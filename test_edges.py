@@ -89,6 +89,6 @@ class EdgeInteractionTests(unittest.TestCase):
                 self.assertEqual(reopened.board.edges[0].label,'Giải thích')
                 self.assertEqual(reopened.board.edges[0].note,'Làm rõ điều kiện áp dụng')
                 self.assertEqual(reopened.board.edges[0].color.name(),__import__('card_visuals').style_for(reopened,b)['color'])
-                self.assertEqual(strip_references(v.read('New.md')[0]).encode(),original[a])
+                self.assertEqual(strip_references(v.read('New.md')[0]).encode(),original[a].replace(b'# A',b'# New',1))
                 self.assertEqual(v.path(b).read_bytes(),original[b])
             finally:reopened.close()

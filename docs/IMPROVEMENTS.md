@@ -1,6 +1,6 @@
 # Ghi nhận cải tiến sau Vision law 1.0.0
 
-Ngày 2026-11-24: chủ dự án đã yêu cầu triển khai đủ Claims 1–16 trên bản test. Đã triển khai vào nhánh `test/claims-1-16`, phiên bản `1.1.0-test.1`; xem TESTING-CLAIMS.md để chạy và kiểm tra. Chưa thay bản chính 1.0.0 hoặc đăng cập nhật GitHub. Nội dung dưới đây giữ yêu cầu và phân tích làm cơ sở đối chiếu; các mô tả “chưa chốt/chưa triển khai” trong phần thiết kế là ghi nhận ở thời điểm ban đầu.
+Ngày 2026-11-24: chủ dự án đã yêu cầu triển khai đủ Claims 1–16 trên bản test. Đã triển khai vào nhánh `test/claims-1-16`, phiên bản `1.1.0-test.2`; xem TESTING-CLAIMS.md để chạy và kiểm tra. Chưa thay bản chính 1.0.0 hoặc đăng cập nhật GitHub. Nội dung dưới đây giữ yêu cầu và phân tích làm cơ sở đối chiếu; các mô tả “chưa chốt/chưa triển khai” trong phần thiết kế là ghi nhận ở thời điểm ban đầu.
 
 ## Claim 1 — Tooltip ngắn khi rê chuột, đọc nhanh khi bấm một lần
 
@@ -559,3 +559,16 @@ Giữ hủy bằng click nền hoặc Esc như cơ chế đã yêu cầu; khi h�
 - Mục không còn khớp bộ lọc bị bỏ chọn, không thêm các ghi chú bị ẩn ngoài ý muốn. Không tạo quan hệ từ wikilink khi chỉ thêm thẻ.
 - Thêm toàn thư mục bằng cách chọn thư mục, chọn tất cả kết quả và thêm; vẫn có thể chọn ghi chú thuộc nhiều thư mục trong phạm vi toàn vault.
 - Kiểm thử riêng đã qua: thư mục con/gốc, tìm theo tiêu đề metadata, loại ghi chú đã có, số chọn và bỏ chọn mục ẩn.
+
+
+## Claim 18 — Đổi tên ghi chú đồng bộ toàn hệ thống
+
+- Ngày: 2026-11-24. Trạng thái: đã triển khai trên bản test 1.1.0-test.2, chưa thay bản chính/GitHub.
+- Bỏ cơ chế tiêu đề và tên tệp thay đổi độc lập: sửa tiêu đề ở đầu ghi chú và xác nhận hoặc tự lưu sẽ đổi tên tệp trong cùng thư mục.
+- Cập nhật cây tệp, tab, cửa sổ, thẻ/tooltip/preview, quan hệ và vị trí/màu/cổng trên tất cả bảng, dẫn chiếu [[...]] và liên kết Markdown tương đối xác định được.
+- Đổi tên từ cây tệp cũng cập nhật tiêu đề, giữ các editor/nhóm tab đang mở và bản nháp (lưu phần đang chờ trước khi di chuyển).
+- Giữ alias chủ đích và đoạn mã literal; không thay chuỗi tên trong mọi văn bản thông thường. Lịch sử bảng được đổi sang định danh mới để undo không phục hồi đường dẫn cũ.
+- Hộp thêm ghi chú và bảng chọn cửa sổ đang mở được làm mới theo tên mới.
+- Tên trùng/không hợp lệ bị từ chối; giao dịch di chuyển có rollback, giữ nội dung và cho phép thử lại khi lỗi.
+- Các ghi chú cũ đã có tiêu đề khác tên tệp: xác nhận tiêu đề bằng Enter hoặc lưu một lần để đồng bộ; không quét đổi tên hàng loạt khi chỉ mở vault.
+- Sáu kiểm thử tích hợp riêng: đổi từ tiêu đề, từ cây tệp, nhiều bảng/editor và hộp chọn, trùng tên, lỗi ghi/khôi phục, đường dẫn tương đối/code, undo sau đổi tên.

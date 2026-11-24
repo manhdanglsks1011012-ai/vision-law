@@ -79,6 +79,7 @@ class ClaimIntegrationTests(unittest.TestCase):
             one=w.create_at(QPointF(450,320));two=w.create_at(QPointF(750,320));self.assertEqual(one,'Chưa đặt tên.md');self.assertEqual(two,'Chưa đặt tên 1.md')
             self.assertEqual(w.board.cards[one].pos(),QPointF(450,320))
             doc=w.documents[two];doc.title_field.setText('Tự lưu tiêu đề');doc.input.setPlainText('Nội dung được tự lưu');QTest.qWait(2200)
+            two=doc.name
             self.assertIn('Nội dung được tự lưu',v.read(two)[0]);self.assertIn('Tự lưu tiêu đề',v.read(two)[0])
             w.type_filter.setCurrentIndex(2);self.assertTrue(w.tree_items[one].isHidden());self.assertFalse(w.board_tree_items[w.active_board].isHidden())
             w.type_filter.setCurrentIndex(1);self.assertFalse(w.tree_items[one].isHidden());self.assertTrue(w.board_tree_items[w.active_board].isHidden())

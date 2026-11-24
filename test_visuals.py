@@ -23,7 +23,7 @@ class VisualTests(unittest.TestCase):
                 editor=Editor(w,a)
                 editor.title_field.setText('Tiêu đề do tôi viết')
                 editor.summary_field.setText('Một câu mô tả ngắn.')
-                self.assertTrue(editor.save());editor.close()
+                self.assertTrue(editor.save());a=editor.name;editor.close()
                 self.assertEqual(details(v.read(a)[0],a),('Tiêu đề do tôi viết','Một câu mô tả ngắn.'))
                 self.assertNotIn('vision-law-card',editor.preview.toPlainText())
                 first=w.active_board

@@ -129,7 +129,8 @@ class Vault:
 
     def resolve(self, target, source, notes):
         target = target.removesuffix('.md')
-        candidates = [target + '.md', str(Path(source).parent / (target + '.md'))]
+        import posixpath
+        candidates = [posixpath.normpath(target + '.md'), posixpath.normpath(str(Path(source).parent / (target + '.md')))]
         for candidate in candidates:
             if candidate in notes:
                 return candidate
@@ -162,34 +163,17 @@ class Vault:
         originals = {n: self.read(n) for n in notes}
         changes = {}
         for name, (text, revision) in originals.items():
-            def replace(match):
-                inner = match[1]
-                target_alias = inner.split('|', 1)
-                target_heading = target_alias[0].split('#', 1)
-                target = self.resolve(target_heading[0], name, notes)
-                if target is None:
-                    return match[0]
-                if mapped(target) == target and mapped(name) == name:
-                    return match[0]
-                new_target = mapped(target).removesuffix('.md')
-                if len(target_heading) > 1: new_target += '#' + target_heading[1]
-                if len(target_alias) > 1: new_target += '|' + target_alias[1]
-                return '[[' + new_target + ']]'
-            updated = re.sub(r'\[\[([^\]]+)\]\]', replace, text)
+            updated=rewrite_note_links(self,text,name,notes,mapped)
             from portable_refs import remap
             updated=remap(updated,mapped)
-            if updated != text:
-                changes[name] = updated
+            if mapped(name)!=name and Path(mapped(name)).stem!=Path(name).stem:
+                from card_visuals import META,details,with_details
+                old_title,summary=details(text,name);new_title=Path(mapped(name)).stem
+                updated=re.sub(r'^# +([^\n]+)',lambda m:'# '+new_title if m[1].strip() in (old_title,Path(name).stem) else m[0],updated,count=1,flags=re.M)
+                if META.search(updated):updated=with_details(updated,new_title,summary)
+            if updated != text:changes[name] = updated
         positions = self.layout()
-        def rewrite_board(board):
-            board['positions'] = {mapped(n): position for n,position in board['positions'].items()}
-            board['edges'] = [[mapped(a),mapped(b)] for a,b in board['edges']]
-            board['dossiers'] = {mapped(n):{side:[{**g,'members':[mapped(member) for member in g.get('members',[])]} for g in groups] for side,groups in config.items()} for n,config in board.get('dossiers',{}).items()}
-            board['styles'] = {mapped(n):style for n,style in board.get('styles',{}).items()}
-            board['edge_categories'] = {'\n'.join(mapped(n) for n in key.split('\n')):values for key,values in board.get('edge_categories',{}).items()}
-            board['hidden_references'] = ['\n'.join(mapped(n) for n in key.split('\n')) for key in board.get('hidden_references',[])]
-            board['edge_styles'] = {'\n'.join(mapped(n) for n in key.split('\n')):style for key,style in board.get('edge_styles',{}).items()}
-            board['ports'] = {'\n'.join(mapped(n) for n in key.split('\n')):ports for key,ports in board.get('ports',{}).items()}
+        def rewrite_board(board):remap_board_paths(board,mapped)
         boards_path = self.root / '.vision-law' / 'boards.json'
         boards_original = boards_path.read_text(encoding='utf-8') if boards_path.exists() else None
         boards_updated = None
@@ -233,3 +217,54 @@ class Vault:
                 atomic_write(self.path(mapped(name)), originals[name][0])
             dest.rename(source)
             raise
+
+def remap_board_paths(board,mapped):
+    board['positions'] = {mapped(n): position for n,position in board['positions'].items()}
+    board['edges'] = [[mapped(a),mapped(b)] for a,b in board['edges']]
+    board['dossiers'] = {mapped(n):{side:[{**g,'members':[mapped(member) for member in g.get('members',[])]} for g in groups] for side,groups in config.items()} for n,config in board.get('dossiers',{}).items()}
+    board['styles'] = {mapped(n):style for n,style in board.get('styles',{}).items()}
+    board['edge_categories'] = {'\n'.join(mapped(n) for n in key.split('\n')):values for key,values in board.get('edge_categories',{}).items()}
+    board['hidden_references'] = ['\n'.join(mapped(n) for n in key.split('\n')) for key in board.get('hidden_references',[])]
+    board['edge_styles'] = {'\n'.join(mapped(n) for n in key.split('\n')):style for key,style in board.get('edge_styles',{}).items()}
+    board['ports'] = {'\n'.join(mapped(n) for n in key.split('\n')):ports for key,ports in board.get('ports',{}).items()}
+
+def rewrite_note_links(vault,text,source,notes,mapped):
+    """Rewrite resolved wikilinks and relative Markdown links, excluding code."""
+    import posixpath
+    from urllib.parse import unquote,quote,urlsplit
+    def wiki(match):
+        parts=match[1].split('|',1);head=parts[0].split('#',1)
+        target=vault.resolve(head[0],source,notes)
+        if target is None or (mapped(target)==target and mapped(source)==source):return match[0]
+        value=mapped(target).removesuffix('.md')
+        if len(head)>1:value+='#'+head[1]
+        if len(parts)>1:value+='|'+parts[1]
+        return '[['+value+']]'
+    def markdown(match):
+        raw=match[2];url=raw[1:-1] if raw.startswith('<') and raw.endswith('>') else raw
+        parsed=urlsplit(url)
+        if parsed.scheme or parsed.netloc or not parsed.path:return match[0]
+        path=unquote(parsed.path)
+        target=posixpath.normpath(posixpath.join(str(Path(source).parent),path))
+        if target not in notes:return match[0]
+        if mapped(target)==target and mapped(source)==source:return match[0]
+        new_path=posixpath.relpath(mapped(target),str(Path(mapped(source)).parent))
+        new_url=quote(new_path,safe='/@-._~')
+        if parsed.query:new_url+='?'+parsed.query
+        if parsed.fragment:new_url+='#'+parsed.fragment
+        label=Path(mapped(target)).stem if match[1]==Path(target).stem else match[1]
+        if raw.startswith('<'):new_url='<'+unquote(new_url)+'>'
+        return '['+label+']('+new_url+(match[3] or '')+')'
+    result=[];fence=None
+    for line in text.split('\n'):
+        mark=re.match(r'^\s*(```+|~~~+)',line)
+        if mark:
+            token=mark[1][0];fence=None if fence==token else token;result.append(line);continue
+        if fence:result.append(line);continue
+        pieces=re.split(r'(`+[^`]*`+)',line)
+        for i,piece in enumerate(pieces):
+            if piece.startswith('`'):continue
+            piece=re.sub(r'\[\[([^\]]+)\]\]',wiki,piece)
+            pieces[i]=re.sub(r'\[([^\]\n]*)\]\((<[^>]+>|[^)\s]+)(\s+"[^"\n]*")?\)',markdown,piece)
+        result.append(''.join(pieces))
+    return '\n'.join(result)

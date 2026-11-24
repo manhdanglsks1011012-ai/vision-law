@@ -1,6 +1,6 @@
 # Vision law
 
-> **Nhánh thử nghiệm `1.1.0-test.1` (Claims 1–16):** chạy `./run-test.sh`. Dữ liệu được sao chép vào `.test-profile/vaults`, không đồng bộ với bản chính. Xem [hướng dẫn test](docs/TESTING-CLAIMS.md). Bản phát hành trên GitHub và app đã cài vẫn là 1.0.0.
+> **Nhánh thử nghiệm `1.1.0-test.2` (Claims 1–16):** chạy `./run-test.sh`. Dữ liệu được sao chép vào `.test-profile/vaults`, không đồng bộ với bản chính. Xem [hướng dẫn test](docs/TESTING-CLAIMS.md). Bản phát hành trên GitHub và app đã cài vẫn là 1.0.0.
 
 Ứng dụng ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch, dành cho việc học và liên kết các khái niệm pháp luật.
 

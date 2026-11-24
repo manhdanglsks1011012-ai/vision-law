@@ -72,7 +72,7 @@ class PageSwitchTests(unittest.TestCase):
 
     def test_picker_escape_and_close_cancel_keep_drafts(self):
         with tempfile.TemporaryDirectory() as d:
-            v=Vault(d);a=v.create('A');w=Window(d);w.show()
+            v=Vault(d);a=v.create('A');w=Window(d);w.prefs.set('autosave',False);w.show()
             try:
                 w.edit(a);doc=w.documents[a];doc.input.setPlainText('draft')
                 w.page_switcher.advance();self.assertIsNotNone(w.page_switcher.popup)

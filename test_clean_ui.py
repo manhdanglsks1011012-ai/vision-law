@@ -23,6 +23,7 @@ class CleanWritingTests(unittest.TestCase):
                 original=v.read(a)[0];self.assertTrue(doc.save());self.assertEqual(v.read(a)[0],original)
                 doc.title_field.setText('Tiêu đề mới');doc.summary_field.setText('Một mô tả.');doc.input.setPlainText('Nội dung mới')
                 self.assertTrue(doc.save())
+                a=doc.name
                 text=v.read(a)[0];self.assertIn('# Tiêu đề mới\n\nNội dung mới',text)
                 doc.close();w.edit(a);self.app.processEvents();doc=w.documents[a]
                 self.assertEqual(doc.title_field.text(),'Tiêu đề mới');self.assertEqual(doc.summary_field.text(),'Một mô tả.')

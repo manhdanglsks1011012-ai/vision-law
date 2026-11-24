@@ -198,13 +198,14 @@ class Explorer(QTreeWidget):
 
     def relocate(self,source,destination):
         try:
-            if not self.window.close_documents(): return
-            if not self.window.save_layout(): return
-            self.window.vault.relocate(source,destination)
-            self.window.layout_timer.stop()
-            # Do not write the old board paths over the migrated layout on reload.
-            self.window.vault=None
-            self.window.load(self.window.current_root)
+            if Path(source).suffix.lower()!='.vlaw':
+                from note_rename import relocate
+                relocate(self.window,source,destination)
+            else:
+                if not self.window.close_documents() or not self.window.save_layout():return
+                self.window.vault.relocate(source,destination)
+                self.window.layout_timer.stop();self.window.vault=None
+                self.window.load(self.window.current_root)
         except Exception as error:
             QMessageBox.warning(self,'Không di chuyển được',str(error))
 

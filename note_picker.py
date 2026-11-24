@@ -21,6 +21,18 @@ class NotePicker(QDialog):
         self.listing=QTreeWidget();self.listing.setHeaderLabels(['Ghi chú','Thư mục','Trạng thái']);self.listing.setRootIsDecorated(False);self.listing.setAlternatingRowColors(True);self.listing.setStyleSheet('QTreeWidget { alternate-background-color:#29272e; color:#dedbe5; }')
         self.listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection);self.listing.setSortingEnabled(True)
         self.listing.header().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch);self.listing.setColumnWidth(1,250);self.listing.setColumnWidth(2,105)
+        self.populate()
+        self.listing.sortItems(0,Qt.SortOrder.AscendingOrder);layout.addWidget(self.listing,1)
+        self.empty=QLabel('Không có ghi chú phù hợp. Hãy đổi bộ lọc.');layout.addWidget(self.empty)
+        actions=QHBoxLayout();all_button=QPushButton('Chọn tất cả kết quả');all_button.clicked.connect(self.select_visible);actions.addWidget(all_button)
+        clear=QPushButton('Bỏ chọn');clear.clicked.connect(self.listing.clearSelection);actions.addWidget(clear);actions.addStretch();self.count=QLabel();actions.addWidget(self.count);layout.addLayout(actions)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel);buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Hủy')
+        self.add_button=buttons.addButton('Thêm vào bảng',QDialogButtonBox.ButtonRole.AcceptRole);self.add_button.setObjectName('primary')
+        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
+        self.search.textChanged.connect(self.apply_filters);self.folder.currentIndexChanged.connect(self.apply_filters);self.recursive.toggled.connect(self.apply_filters);self.exclude_existing.toggled.connect(self.apply_filters)
+        self.listing.itemSelectionChanged.connect(self.update_count);self.apply_filters()
+    def populate(self):
+        window=self.window
         self.rows={};self.index={}
         for name in window.names:
             text,_=window.vault.read(name);title,_=details(text,name)
@@ -31,15 +43,16 @@ class NotePicker(QDialog):
             item=QTreeWidgetItem([title,parent or 'Gốc vault','Đã có trên bảng' if present else 'Chưa thêm']);item.setData(0,Qt.ItemDataRole.UserRole,name);item.setIcon(0,icon('note'))
             for col in range(3):item.setToolTip(col,name)
             self.listing.addTopLevelItem(item);self.rows[name]=item;self.index[name]=(title,parent,present)
-        self.listing.sortItems(0,Qt.SortOrder.AscendingOrder);layout.addWidget(self.listing,1)
-        self.empty=QLabel('Không có ghi chú phù hợp. Hãy đổi bộ lọc.');layout.addWidget(self.empty)
-        actions=QHBoxLayout();all_button=QPushButton('Chọn tất cả kết quả');all_button.clicked.connect(self.select_visible);actions.addWidget(all_button)
-        clear=QPushButton('Bỏ chọn');clear.clicked.connect(self.listing.clearSelection);actions.addWidget(clear);actions.addStretch();self.count=QLabel();actions.addWidget(self.count);layout.addLayout(actions)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel);buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Hủy')
-        self.add_button=buttons.addButton('Thêm vào bảng',QDialogButtonBox.ButtonRole.AcceptRole);self.add_button.setObjectName('primary')
-        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
-        self.search.textChanged.connect(self.apply_filters);self.folder.currentIndexChanged.connect(self.apply_filters);self.recursive.toggled.connect(self.apply_filters);self.exclude_existing.toggled.connect(self.apply_filters)
-        self.listing.itemSelectionChanged.connect(self.update_count);self.apply_filters()
+    def refresh_names(self,mapped):
+        chosen={mapped(name) for name in self.selected_names()};scope=self.folder.currentData()
+        blocked=self.listing.blockSignals(True);self.listing.clear();self.populate();self.listing.blockSignals(blocked)
+        blocked=self.folder.blockSignals(True);self.folder.clear();self.folder.addItem('Toàn bộ vault',None);self.folder.addItem('Gốc vault','')
+        for name in self.window.vault.folders():self.folder.addItem(name,name)
+        if scope is not None:self.folder.setCurrentIndex(max(0,self.folder.findData(mapped(scope))))
+        self.folder.blockSignals(blocked);self.apply_filters()
+        for name in chosen:
+            if name in self.rows and not self.rows[name].isHidden():self.rows[name].setSelected(True)
+        self.update_count()
     def apply_filters(self,*_):
         query=self.search.text().strip().casefold();scope=self.folder.currentData();recursive=self.recursive.isChecked()
         self.recursive.setEnabled(scope is not None)

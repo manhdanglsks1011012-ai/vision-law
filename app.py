@@ -667,6 +667,7 @@ class Editor(QDialog):
         layout.addWidget(self.title_field)
         layout.addWidget(self.summary_field)
         crumb = QLabel('GHI CHÚ  /  ' + name)
+        self.path_label=crumb
         crumb.setObjectName('muted')
         layout.addWidget(crumb)
         panes = QSplitter()
@@ -711,6 +712,7 @@ class Editor(QDialog):
         self.autosave_timer.setInterval(2000)
         self.autosave_timer.timeout.connect(self.save)
         self.title_field.textChanged.connect(self.changed)
+        self.title_field.editingFinished.connect(lambda:self.save() if self.title_field.text().strip()!=Path(self.name).stem and not getattr(self.window,'_relocating',False) else None)
         self.summary_field.textChanged.connect(self.changed)
         self.input.textChanged.connect(self.changed)
         self.input.textChanged.connect(self.render)
@@ -749,6 +751,22 @@ class Editor(QDialog):
                 QMessageBox.information(self, 'Liên kết', 'Không tìm thấy ghi chú hoặc tên đang trùng nhau.')
 
     def save(self):
+        if getattr(self,'_save_in_progress',False) or getattr(self.window,'_relocating',False):return False
+        self._save_in_progress=True;self.autosave_timer.stop()
+        try:
+            title=self.title_field.text().strip()
+            if title!=Path(self.name).stem:
+                self.window.vault.validate_name(title)
+                if len((title+'.md').encode('utf-8'))>255:raise ValueError('Tên ghi chú quá dài')
+                from note_rename import relocate
+                return relocate(self.window,self.name,str(Path(self.name).with_name(title+'.md')),self)
+            return self._save_content()
+        except Exception as error:
+            self.message.setText('Đổi tên chưa hoàn tất — nội dung đang soạn được giữ lại')
+            QMessageBox.warning(self,'Chưa đổi tên được',str(error));return False
+        finally:self._save_in_progress=False
+
+    def _save_content(self):
         self.autosave_timer.stop()
         try:
             current,current_revision=self.window.vault.read(self.name)
@@ -777,6 +795,7 @@ class Editor(QDialog):
             if self.window.board.quick_preview.isVisible():self.window.board.quick_preview.show_note(self.window.board.quick_preview.name)
             return True
         except Exception as error:
+            self.message.setText('Lưu / đổi tên chưa hoàn tất — nội dung đang soạn được giữ lại')
             QMessageBox.warning(self, 'Chưa lưu được', str(error))
             return False
 
@@ -1126,7 +1145,7 @@ class Window(QMainWindow):
             self.refresh_links()
             self.type_filter.blockSignals(True);self.type_filter.setCurrentIndex(self.vault_pref('type_filter',0));self.type_filter.blockSignals(False)
             self.filter(self.search.text())
-            self.setWindowTitle(('Vision law TEST — ' if __import__('test_profile').root() else 'Vision law — ') + str(vault.root))
+            self.setWindowTitle(('Vision law TEST '+__import__('version').VERSION+' — ' if __import__('test_profile').root() else 'Vision law — ') + str(vault.root))
             self.restore_board_view()
             self.board.history.activate()
         except Exception as error:
