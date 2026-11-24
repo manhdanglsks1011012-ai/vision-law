@@ -63,3 +63,10 @@ Menu ứng dụng “Vision law” vẫn là 1.0.0. Chỉ chốt nâng cấp và
 - Kiểm tra khởi chạy từ `launch.py --smoke-test` trong profile tạm độc lập: `SMOKE_OK 1.1.0-test.1`.
 - Đã mở cửa sổ test trên desktop Linux thật, xác nhận tiêu đề `Vision law TEST` và đường dẫn vault nằm trong `.test-profile/vaults`.
 - Xác nhận binary đã cài vẫn báo `Vision law 1.0.0`; không thay launcher bản chính hoặc đăng thay đổi lên GitHub.
+
+
+## Bổ sung: lọc ghi chú trước khi thêm lên bảng
+
+Trong “Thêm từ thư mục”, dùng ô tìm kiếm và dropdown Thư mục. Chọn “Gốc vault” và bỏ “Gồm thư mục con” để chỉ xem ghi chú nằm trực tiếp ở gốc. Bộ lọc “Chỉ hiện ghi chú chưa có trên bảng” giúp tránh chọn lại các thẻ đã có. Để thêm toàn thư mục, chọn thư mục → Chọn tất cả kết quả → Thêm. Đổi bộ lọc sẽ bỏ chọn các mục bị ẩn.
+
+Nếu cửa sổ TEST đang chạy từ trước khi sửa, đóng và mở lại bằng `./run-test.sh` để nhận giao diện này; không cần cập nhật bản chính.

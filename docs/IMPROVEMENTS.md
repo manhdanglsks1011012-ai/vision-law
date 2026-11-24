@@ -548,3 +548,14 @@ Giữ hủy bằng click nền hoặc Esc như cơ chế đã yêu cầu; khi h�
 - Hủy bằng nền/Esc trả về trạng thái trước khi chuyển, không mất ống hay tạo quan hệ mới.
 - Giữ chiều, danh mục, chú giải và màu đúng; lưu/mở lại, undo/redo giữ đúng cổng.
 - Chỉ đổi cổng không thêm/xóa dẫn chiếu Markdown vì quan hệ nguồn–đích không đổi (Claim 5).
+
+
+## Claim 17 — Bộ lọc trong hộp thêm ghi chú vào bảng
+
+- Ngày: 2026-11-24. Trạng thái: đã triển khai trên bản test, chưa thay bản chính/GitHub.
+- Tìm tiêu đề, tên tệp hoặc đường dẫn; chọn toàn vault, gốc vault hoặc một thư mục, bật/tắt gồm thư mục con.
+- Danh sách có cột Ghi chú / Thư mục / Trạng thái đã có trên bảng; có bộ lọc chỉ ghi chú chưa thêm.
+- Chọn nhiều bằng Ctrl/Shift hoặc chọn tất cả kết quả. Đếm kết quả và số mục chọn; không thêm nếu chưa chọn.
+- Mục không còn khớp bộ lọc bị bỏ chọn, không thêm các ghi chú bị ẩn ngoài ý muốn. Không tạo quan hệ từ wikilink khi chỉ thêm thẻ.
+- Thêm toàn thư mục bằng cách chọn thư mục, chọn tất cả kết quả và thêm; vẫn có thể chọn ghi chú thuộc nhiều thư mục trong phạm vi toàn vault.
+- Kiểm thử riêng đã qua: thư mục con/gốc, tìm theo tiêu đề metadata, loại ghi chú đã có, số chọn và bỏ chọn mục ẩn.

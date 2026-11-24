@@ -1265,30 +1265,11 @@ class Window(QMainWindow):
         self.refresh_links()
 
     def add_notes_dialog(self):
-        if not self.vault: return
-        dialog=QDialog(self)
-        dialog.setWindowTitle('Thêm ghi chú / thư mục vào bảng')
-        dialog.resize(560,540)
-        layout=QVBoxLayout(dialog)
-        layout.addWidget(QLabel('Chọn nhiều mục bằng Ctrl / Shift. Thư mục bao gồm các thư mục con.'))
-        listing=QListWidget()
-        listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        options=[('Toàn bộ vault','')]+[(f+' /',f) for f in self.vault.folders()]+[(n,n) for n in self.names]
-        for label,value in options:
-            listing.addItem(label)
-        layout.addWidget(listing)
-        button=QPushButton('Thêm vào bảng')
-        def accept():
-            chosen=[]
-            for item in listing.selectedItems():
-                value=options[listing.row(item)][1]
-                chosen.extend(n for n in self.names if not value or n==value or n.startswith(value+'/'))
-            self.add_to_board(chosen)
-            dialog.accept()
-            self.fit()
-        button.clicked.connect(accept)
-        layout.addWidget(button)
-        dialog.exec()
+        if not self.vault:return
+        from note_picker import NotePicker
+        dialog=NotePicker(self)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.add_to_board(dialog.selected_names());self.fit()
 
     def import_note_relations(self,name):
         from dossier import legacy_related
