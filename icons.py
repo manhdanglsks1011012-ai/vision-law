@@ -28,6 +28,19 @@ def icon(name):
         p.drawArc(QRectF(4,4,16,16),40*16,285*16); line(20,4,20,10); line(20,10,14,10)
     elif name=='collapse':
         line(6,5,12,10); line(12,10,18,5); line(6,19,12,14); line(12,14,18,19)
+    elif name=='format':
+        line(5,17,14,3);line(14,3,20,8);line(20,8,10,20);line(10,20,4,21);line(4,21,5,17)
+    elif name=='paragraph':
+        p.drawEllipse(QRectF(4,4,9,8));line(13,4,13,21);line(17,4,17,21);line(9,4,20,4)
+    elif name=='insert':
+        line(4,7,20,7);line(4,13,12,13);line(4,19,12,19);line(18,11,18,21);line(13,16,23,16)
+    elif name in ('copy','paste','plain-paste'):
+        p.drawRoundedRect(QRectF(7,6,13,16),2,2);line(4,17,4,3);line(4,3,16,3)
+        if name!='copy':line(10,11,17,11);line(10,15,17,15)
+    elif name=='cut':
+        p.drawEllipse(QRectF(3,15,6,6));p.drawEllipse(QRectF(15,15,6,6));line(7,17,18,3);line(17,17,6,3)
+    elif name=='select-all':
+        p.setPen(QPen(QColor('#aaa9b0'),1.4,Qt.PenStyle.DashLine));p.drawRect(4,4,16,16)
     elif name=='chevrons':
         line(8,8,12,4); line(12,4,16,8); line(8,16,12,20); line(12,20,16,16)
     p.end()

@@ -39,7 +39,8 @@ def merged_relations(window,note,side,all_boards=False):
         if board['id']==window.active_board:
             pairs={r['pair'] for r in records}
             for item in legacy:
-                if item['pair'] not in pairs:
+                all_pairs={tuple(edge) for b in boards for edge in b['edges']}
+                if item['pair'] not in pairs and (not all_boards or item['pair'] not in all_pairs):
                     records.append({**item,'label':board.get('edge_styles',{}).get('\n'.join(item['pair']),{}).get('label',''),'board':board['name'],'board_id':board['id']})
         for record in records:
             key='\n'.join(record['pair'])

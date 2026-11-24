@@ -92,6 +92,13 @@ class Vault:
         if any(ord(c)<32 for c in name) or not name.strip() or name.strip().startswith('.') or name.strip().endswith('.') or any(c in name for c in '/\\<>:"|?*[]'):
             raise ValueError('Tên không hợp lệ hoặc chứa ký tự đặc biệt.')
 
+    def create_untitled(self,folder=''):
+        index=0
+        while True:
+            name='Chưa đặt tên'+(' '+str(index) if index else '')
+            try:return self.create(name,folder)
+            except FileExistsError:index+=1
+
     def create(self, name, folder=''):
         name = name.strip()
         if not name or any(c in name for c in '/\\<>:"|?*[]') or name in {'.', '..'} or name.endswith('.'):

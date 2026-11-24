@@ -8,9 +8,20 @@ from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QPushButton,QTabWid
 class NoteTabBar(QTabBar):
     def __init__(self,tabs,manager):
         super().__init__(tabs);self.tabs=tabs;self.manager=manager;self.start=None;self.window_anchor=None
-        self.setMovable(True);self.setAcceptDrops(True)
+        self.plus=QPushButton('＋',self);self.plus.setFixedSize(25,26);self.plus.setStyleSheet('padding:0;border:none;font-size:19px;');self.plus.setToolTip('Mở thêm ghi chú');self.plus.clicked.connect(lambda:self.tabs.group.open_note())
+        self.setMovable(True);self.setExpanding(False);self.setAcceptDrops(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
+    def resizeEvent(self,event):
+        super().resizeEvent(event);self.position_plus()
+    def tabLayoutChange(self):
+        super().tabLayoutChange()
+        if hasattr(self,'plus'):self.position_plus()
+    def position_plus(self):
+        end=self.tabRect(self.count()-1).right()+4 if self.count() else 0
+        self.plus.move(min(end,max(0,self.width()-27)),0);self.plus.raise_()
+    def sizeHint(self):
+        value=super().sizeHint();value.setWidth(value.width()+31);return value
     def mousePressEvent(self,event):
         self.start=event.position().toPoint()
         self.window_anchor=event.globalPosition().toPoint()-self.tabs.group.sub.pos() if self.tabAt(self.start)<0 else None
@@ -72,11 +83,10 @@ class NoteGroup(QWidget):
         self.left=self.make_tabs();self.right=self.make_tabs();self.right.hide()
         self.splitter.addWidget(self.left);self.splitter.addWidget(self.right)
         corner=QWidget();tools=QHBoxLayout(corner);tools.setContentsMargins(0,0,3,0);tools.setSpacing(0)
-        tools.addWidget(WindowHandle(self))
-        new=QPushButton('＋');new.setToolTip('Mở ghi chú');new.setFixedSize(26,28);new.clicked.connect(self.open_note);tools.addWidget(new)
         self.split_button=QPushButton('◫');self.split_button.setFixedSize(26,28);self.split_button.setToolTip('Chia đôi nội dung')
         self.split_button.clicked.connect(self.toggle_split);tools.addWidget(self.split_button)
-        menu=QPushButton('⋯');menu.setFixedSize(26,28);menu.setToolTip('Cửa sổ và về bảng');menu.clicked.connect(self.window_menu);tools.addWidget(menu)
+        for text,tip,callback in [('−','Thu nhỏ',lambda:self.sub.showMinimized()),('□','Phóng to / Khôi phục',lambda:self.sub.showNormal() if self.sub.isMaximized() else self.sub.showMaximized()),('×','Đóng cửa sổ ghi chú',lambda:self.sub.close())]:
+            button=QPushButton(text);button.setFixedSize(28,28);button.setToolTip(tip);button.clicked.connect(callback);tools.addWidget(button)
         for button in corner.findChildren(QPushButton):button.setStyleSheet('padding:0; font-size:17px; border:none;')
         self.left.setCornerWidget(corner,Qt.Corner.TopRightCorner)
         footer=QWidget();footer.setFixedHeight(9)

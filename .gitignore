@@ -13,3 +13,4 @@ preview*.png
 .env.*
 *.pem
 *.key
+.test-profile/

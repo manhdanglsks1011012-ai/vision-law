@@ -25,7 +25,7 @@ class Card(QGraphicsRectItem):
         self.hover_port=None
         self.setAcceptHoverEvents(True)
         self.reload_text()
-        self.setToolTip(name + '\nNhấp đúp để đọc / sửa. Kéo để sắp xếp.')
+
         self.setPos(*position)
 
     PORTS = {'left':QPointF(0,52),'right':QPointF(260,52),'top':QPointF(130,0),'bottom':QPointF(130,104)}
@@ -33,6 +33,8 @@ class Card(QGraphicsRectItem):
     def reload_text(self):
         text,_=self.board.window.vault.read(self.name)
         self.title,self.summary=details(text,self.name)
+        from html import escape
+        self.setToolTip('<b>'+escape(self.title)+'</b><br>'+escape(self.summary))
         self.update()
 
     def boundingRect(self):
@@ -90,6 +92,7 @@ class Card(QGraphicsRectItem):
             painter.drawLine(point+QPointF(0,-3),point+QPointF(0,3))
 
     def mousePressEvent(self, event):
+        self._dragging=True
         port=next((key for key,point in self.PORTS.items() if (point-event.pos()).manhattanLength()<16),None)
         if event.button() == Qt.MouseButton.LeftButton and port:
             self.board.connecting = self.name
@@ -100,6 +103,7 @@ class Card(QGraphicsRectItem):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        self.board.quick_preview.hide()
         if self.board.connecting:
             self.board.draw_connection_preview(self.mapToScene(self.PORTS[self.board.source_port]),event.scenePos())
             event.accept()
@@ -123,13 +127,18 @@ class Card(QGraphicsRectItem):
                 self.board.window.add_connection(source,target,source_port,target_port)
             event.accept()
             return
+        self._dragging=False
+        self.board.guides=[];self.board.viewport().update()
         super().mouseReleaseEvent(event)
+        self.board.quick_preview.show_note(self.name)
 
     def mouseDoubleClickEvent(self, event):
         self.board.window.edit(self.name)
         event.accept()
 
     def itemChange(self, change, value):
+        if change==self.GraphicsItemChange.ItemPositionChange and self.scene() and getattr(self,'_dragging',False):
+            value=self.board.snap_position(self,value)
         if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
             self.board.redraw_edges()
             self.board.update_palette_position()
@@ -143,6 +152,9 @@ class Board(QGraphicsView):
         self.window = window
         self.setScene(QGraphicsScene(self))
         self.cards, self.edges = {}, []
+        self.guides=[]
+        from quick_preview import QuickPreview
+        self.quick_preview=QuickPreview(self)
         self.connecting = None
         self.rewiring=None
         self.pipe_press=None
@@ -175,6 +187,47 @@ class Board(QGraphicsView):
         self.verticalScrollBar().valueChanged.connect(self.camera_changed)
         self.grabGesture(Qt.GestureType.PinchGesture)
 
+    def snap_position(self,card,pos):
+        # Narrow screen-pixel attraction; independent of the current zoom.
+        threshold=4/max(.01,self.transform().m11());self.guides=[]
+        if len([c for c in self.scene().selectedItems() if isinstance(c,Card)])>1:return pos
+        axes=[None,None]
+        for other in self.cards.values():
+            if other is card or other.isSelected():continue
+            for axis,offsets in [(0,(0,130,260)),(1,(0,52,104))]:
+                current=pos.x() if axis==0 else pos.y();base=other.x() if axis==0 else other.y()
+                for offset in offsets:
+                    delta=base-current
+                    if abs(delta)<threshold and (axes[axis] is None or abs(delta)<abs(axes[axis][0])):axes[axis]=(delta,base+offset)
+        result=QPointF(pos)
+        for axis,candidate in enumerate(axes):
+            if candidate:
+                delta,line=candidate
+                if axis==0:result.setX(result.x()+delta)
+                else:result.setY(result.y()+delta)
+                self.guides.append((axis,line))
+        return result
+
+    def drawForeground(self,painter,rect):
+        super().drawForeground(painter,rect)
+        pen=QPen(QColor(180,165,215,110),1,Qt.PenStyle.DashLine);pen.setCosmetic(True);painter.setPen(pen)
+        for axis,line in self.guides:
+            if axis==0:painter.drawLine(QPointF(line,rect.top()),QPointF(line,rect.bottom()))
+            else:painter.drawLine(QPointF(rect.left(),line),QPointF(rect.right(),line))
+
+    def attached_ports(self,hit):
+        result=[];data=self.window.boards.get(self.window.active_board)
+        for pair in self.window.connections:
+            forward=self.cards[pair[1]].x()>=self.cards[pair[0]].x()
+            ports=data.get('ports',{}).get('\n'.join(pair),{})
+            for endpoint,node,default in [('source',pair[0],'right' if forward else 'left'),('target',pair[1],'left' if forward else 'right')]:
+                if node==hit[0] and ports.get(endpoint,default)==hit[1]:result.append((pair,endpoint))
+        return result
+
+    def start_connection(self,hit):
+        self.quick_preview.hide()
+        self.connecting,self.source_port=hit
+
     def port_at(self,position):
         scene_pos=self.mapToScene(position)
         # Use screen-pixel distance for easy clicking even when zoomed out.
@@ -188,6 +241,7 @@ class Board(QGraphicsView):
         return best
 
     def begin_rewire(self,pair,endpoint):
+        self.quick_preview.hide()
         self.cancel_edge_click()
         self.rewiring=(tuple(pair),endpoint)
         self.connecting=None
@@ -233,7 +287,8 @@ class Board(QGraphicsView):
         self.pipe_press=None
         if self.rewiring and event.button()==Qt.MouseButton.LeftButton:
             hit=self.port_at(event.position().toPoint())
-            if not self.finish_rewire(hit) and hit is None:self.cancel_connection()
+            if not self.finish_rewire(hit) and hit is None:
+                self._blank_cancel=__import__('time').monotonic();self.cancel_connection()
             event.accept();return
         if event.button()==Qt.MouseButton.LeftButton and not self.connecting:
             item=self.itemAt(event.position().toPoint())
@@ -255,17 +310,32 @@ class Board(QGraphicsView):
                     self.cancel_connection()
                     self.window.add_connection(source,hit[0],port,hit[1])
                 elif not hit:
+                    self._blank_cancel=__import__('time').monotonic()
                     self.cancel_connection()
                     self.window.statusBar().showMessage('Đã hủy tạo đường nối')
                 event.accept();return
             if hit:
+                self.quick_preview.hide()
+                attached=self.attached_ports(hit)
+                if attached:
+                    self.port_menu=QMenu(self)
+                    self.port_menu.addAction('Tạo đường nối mới',lambda h=hit:self.start_connection(h))
+                    for pair,endpoint in attached:
+                        self.port_menu.addAction('Chuyển đầu ống: '+Path(pair[0]).stem+' → '+Path(pair[1]).stem,lambda checked=False,p=pair,e=endpoint:self.begin_rewire(p,e))
+                    self.port_menu.popup(event.globalPosition().toPoint());event.accept();return
                 self.connecting,self.source_port=hit
                 self.window.statusBar().showMessage('Chọn cổng + ở đích để nối • Esc hủy • Vẫn có thể giữ chuột và kéo')
                 event.accept();return
+        if event.button()==Qt.MouseButton.LeftButton and self.itemAt(event.position().toPoint()) is None:self.quick_preview.hide()
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self,event):
         item=self.itemAt(event.position().toPoint())
+        if event.button()==Qt.MouseButton.LeftButton and item is None:
+            recently_cancelled=__import__('time').monotonic()-getattr(self,'_blank_cancel',0)<QApplication.doubleClickInterval()/1000
+            if self.connecting or self.rewiring or recently_cancelled:self.cancel_connection()
+            else:self.window.create_at(self.mapToScene(event.position().toPoint()))
+            event.accept();return
         if event.button()==Qt.MouseButton.LeftButton and isinstance(item,Pipe) and self.window.prefs.get('triple_click_unlink',True):
             self.register_edge_click(item.data(0),event.position().toPoint());event.accept();return
         super().mouseDoubleClickEvent(event)
@@ -284,7 +354,7 @@ class Board(QGraphicsView):
             self.cancel_edge_click()
             if self.edge_editor:self.edge_editor.close()
             self.window.remove_connection(pair)
-            self.window.statusBar().showMessage('Đã bỏ liên kết bằng 3 lần bấm • Tệp ghi chú được giữ nguyên')
+            self.window.statusBar().showMessage('Đã bỏ liên kết và dẫn chiếu do bảng quản lý')
         else:self.edge_click_timer.start(QApplication.doubleClickInterval())
 
     def finish_edge_click(self):
@@ -345,18 +415,8 @@ class Board(QGraphicsView):
         routing=QComboBox();routing.addItem('Tự động: ngang / dọc / chữ L','circuit')
         routing.setCurrentIndex(max(0,routing.findData(original.get('routing','straight'))))
         layout.addWidget(routing)
-        colors=QHBoxLayout();chosen={'color':original.get('color','')}
-        current=QLabel('Màu: '+(chosen['color'] or 'theo thẻ nguồn'));layout.addWidget(current)
-        for color in COLORS:
-            button=QPushButton();button.setFixedSize(24,24)
-            button.setStyleSheet('background:'+color+';border-radius:5px;')
-            def select(checked=False,c=color):
-                chosen['color']=c;current.setText('Màu: '+c)
-            button.clicked.connect(select);colors.addWidget(button)
-        layout.addLayout(colors)
-        inherit=QPushButton('Dùng màu thẻ nguồn')
-        inherit.clicked.connect(lambda:(chosen.update(color=''),current.setText('Màu: theo thẻ nguồn')))
-        layout.addWidget(inherit)
+        chosen={'color':''}
+        layout.addWidget(QLabel('Màu đường ống tự động theo ghi chú đích'))
         save=QPushButton('Lưu liên kết');save.setObjectName('primary');layout.addWidget(save)
         def commit():
             try:
@@ -391,7 +451,10 @@ class Board(QGraphicsView):
             style['tier']=tier
             style['color']=COLORS[tier-1]
             style['custom_color']=False
-        if color is not None: style['color']=color;style['custom_color']=True
+        if color is not None:
+            style['tier']=COLORS.index(color)+1;style['color']=color;style['custom_color']=False
+        if hasattr(self,'tier_choice') and self.palette_name==name:
+            self.tier_choice.blockSignals(True);self.tier_choice.setCurrentIndex(style['tier']-1);self.tier_choice.blockSignals(False)
         self.window.boards.save()
         self.cards[name].update()
         self.redraw_edges()
@@ -407,6 +470,7 @@ class Board(QGraphicsView):
         row=QHBoxLayout()
         row.addWidget(QLabel('Bậc'))
         tier=QComboBox();tier.addItems(['T'+str(i)+' · '+TIER_MODULES[i-1].replace(' MODULE','').title()+' · '+TIER_NAMES[i-1] for i in range(1,11)])
+        self.tier_choice=tier
         tier.setCurrentIndex(style_for(self.window,name)['tier']-1)
         tier.currentIndexChanged.connect(lambda index:self.set_style(name,tier=index+1))
         row.addWidget(tier);row.addWidget(QLabel('T1 cao nhất → T10'))
@@ -444,6 +508,7 @@ class Board(QGraphicsView):
             if event.key()==Qt.Key.Key_Z:self.history.step(-1);event.accept();return
             if event.key()==Qt.Key.Key_Y:self.history.step(1);event.accept();return
         if event.key() == Qt.Key.Key_Escape:
+            self.quick_preview.hide()
             self.cancel_connection()
             return
         super().keyPressEvent(event)
@@ -469,6 +534,7 @@ class Board(QGraphicsView):
         else:
             while item and not isinstance(item,Card): item=item.parentItem()
             if isinstance(item,Card):
+                menu.addAction('Chọn liên kết đưa lên bảng…',lambda:self.window.import_note_relations(item.name))
                 menu.addAction('Bỏ ghi chú khỏi bảng (giữ tệp)',lambda: self.window.remove_from_board(item.name))
             else:
                 menu.addAction('Thêm ghi chú / thư mục…',self.window.add_notes_dialog)
@@ -480,6 +546,8 @@ class Board(QGraphicsView):
         self.redraw_edges()
         chosen=[c for c in self.scene().selectedItems() if isinstance(c,Card)]
         self.show_palette(chosen[0].name if len(chosen)==1 else None)
+        if len(chosen)==1:self.quick_preview.show_note(chosen[0].name)
+        else:self.quick_preview.hide()
 
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)
@@ -568,7 +636,7 @@ class Board(QGraphicsView):
             edge_style=self.window.boards.get(self.window.active_board).get('edge_styles',{}).get(edge_key,{})
             selected = {c.name for c in self.scene().selectedItems() if isinstance(c, Card)}
             active = source in selected or target in selected
-            item = Pipe(path,edge_style.get('color') or style_for(self.window,source)['color'],self,relation_label(self.window.boards.get(self.window.active_board),(source,target)),edge_style.get('label','') if edge_style.get('show_note',bool(edge_style.get('label'))) else '')
+            item = Pipe(path,style_for(self.window,target)['color'],self,relation_label(self.window.boards.get(self.window.active_board),(source,target)),edge_style.get('label','') if edge_style.get('show_note',bool(edge_style.get('label'))) else '')
             self.scene().addItem(item)
             item.setZValue(-1)
             item.setToolTip(source+' → '+target+'\n'+item.label+('\n'+edge_style['label'] if edge_style.get('label') else '')+'\nChuột phải để sửa hoặc xóa đường nối')
@@ -661,13 +729,14 @@ class Editor(QDialog):
 
     def changed(self):
         dirty=self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary
-        if dirty and self.window.prefs.get('autosave', False):
+        if dirty and self.window.prefs.get('autosave', True):
             self.autosave_timer.start()
 
     def render(self):
         import re
         # Hide legacy wikilinks in reading view; keep the original source intact.
-        text = re.sub(r'!?\[\[[^\]]+\]\]', '', META.sub('',strip_references(self.input.toPlainText())))
+        from live_editor import hide_wikilinks
+        text = hide_wikilinks(META.sub('',strip_references(self.input.toPlainText())))[0]
         from reading_view import render_markdown
         render_markdown(self.preview,text)
 
@@ -699,12 +768,13 @@ class Editor(QDialog):
             if prefix and self.saved_source.startswith(prefix):self.saved_source=self.saved_source[len(prefix):]
             self.metadata=''.join(m[0] for m in META.finditer(text))
             self.card_title,self.card_summary=details(text,self.name)
-            self.input.blockSignals(True);self.input.setPlainText(self.saved_source);self.input.blockSignals(False)
             self.render()
             if self.name in self.window.board.cards: self.window.board.cards[self.name].reload_text()
             self.input.document().setModified(False)
             self.message.setText('Đã lưu vào tệp Markdown. Bản trước nằm trong .vision-law/backups.')
             self.window.refresh_links()
+            self.window.list.sortItems(0,Qt.SortOrder.AscendingOrder)
+            if self.window.board.quick_preview.isVisible():self.window.board.quick_preview.show_note(self.window.board.quick_preview.name)
             return True
         except Exception as error:
             QMessageBox.warning(self, 'Chưa lưu được', str(error))
@@ -712,7 +782,10 @@ class Editor(QDialog):
 
     def closeEvent(self, event):
         self.autosave_timer.stop()
-        if self.input.toPlainText()!=self.saved_source or self.input.document().isModified() or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary:
+        dirty=self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary
+        if dirty and self.window.prefs.get('autosave',True):
+            if not self.save():event.ignore();return
+        if self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary:
             choice = QMessageBox.question(self, 'Nội dung chưa lưu', 'Lưu thay đổi trước khi đóng?', QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
             if choice == QMessageBox.StandardButton.Cancel or (choice == QMessageBox.StandardButton.Save and not self.save()):
                 event.ignore()
@@ -771,12 +844,15 @@ class Window(QMainWindow):
         tools = QHBoxLayout()
         for symbol, tip, action in [('note', 'Tạo ghi chú', self.create), ('folder-plus', 'Tạo thư mục', self.create_folder), ('refresh', 'Tải lại từ đĩa', self.reload), ('collapse', 'Thu gọn thư mục', lambda: self.list.collapseAll())]:
             tools.addWidget(self.icon_button(symbol, tip, action))
+        sort=QPushButton('↕');sort.setToolTip('Sắp xếp theo tên / chỉnh sửa / ngày tạo');sort.clicked.connect(lambda:self.list.sort_menu());tools.addWidget(sort)
         tools.addStretch()
         side.addLayout(tools)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Tìm ghi chú…')
         self.search.textChanged.connect(self.filter)
         side.addWidget(self.search)
+        self.type_filter=QComboBox();self.type_filter.addItems(['Tất cả tệp','Chỉ ghi chú','Chỉ bảng'])
+        self.type_filter.currentIndexChanged.connect(self.change_type_filter);side.addWidget(self.type_filter)
         self.list = Explorer(self)
         side.addWidget(self.list)
         footer = QHBoxLayout()
@@ -941,7 +1017,10 @@ class Window(QMainWindow):
         if ok:
             try:
                 Vault.validate_name(name)
-                root = Path(parent) / name.strip()
+                from test_profile import root as test_root
+                container=(test_root()/'vaults') if test_root() else Path(parent)
+                container.mkdir(parents=True,exist_ok=True)
+                root = container / name.strip()
                 root.mkdir(exist_ok=False)
                 self.load(root)
             except Exception as error:
@@ -958,7 +1037,8 @@ class Window(QMainWindow):
         try:
             if self.vault and hasattr(self.board,'history'):
                 self.board.history.tim.stop();self.board.history.commit()
-            vault = Vault(root)
+            from test_profile import isolated_vault
+            vault = Vault(isolated_vault(root))
             from vault_lock import VaultLease
             if self._vault_lease is None or self._vault_lease.root!=vault.root:
                 new_lease=VaultLease(vault.root)
@@ -1044,8 +1124,9 @@ class Window(QMainWindow):
             self.list.rebuilding = False
             self.rebuild_tabs()
             self.refresh_links()
+            self.type_filter.blockSignals(True);self.type_filter.setCurrentIndex(self.vault_pref('type_filter',0));self.type_filter.blockSignals(False)
             self.filter(self.search.text())
-            self.setWindowTitle('Vision law — ' + str(vault.root))
+            self.setWindowTitle(('Vision law TEST — ' if __import__('test_profile').root() else 'Vision law — ') + str(vault.root))
             self.restore_board_view()
             self.board.history.activate()
         except Exception as error:
@@ -1209,6 +1290,24 @@ class Window(QMainWindow):
         layout.addWidget(button)
         dialog.exec()
 
+    def import_note_relations(self,name):
+        from dossier import legacy_related
+        records=legacy_related(self,name,'out')+legacy_related(self,name,'in')
+        records=list({tuple(r['pair']):r for r in records}.values())
+        dialog=QDialog(self);dialog.setWindowTitle('Chọn liên kết của '+Path(name).stem);dialog.resize(540,400)
+        layout=QVBoxLayout(dialog);layout.addWidget(QLabel('Chỉ các liên kết được chọn mới xuất hiện trên bảng này.'))
+        listing=QListWidget();layout.addWidget(listing)
+        for record in records:
+            a,b=record['pair'];listing.addItem(details(self.vault.read(a)[0],a)[0]+' → '+details(self.vault.read(b)[0],b)[0])
+            item=listing.item(listing.count()-1);item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable);item.setCheckState(Qt.CheckState.Unchecked)
+        button=QPushButton('Đưa các liên kết đã chọn lên bảng');layout.addWidget(button)
+        def apply():
+            for i,record in enumerate(records):
+                if listing.item(i).checkState()==Qt.CheckState.Checked:
+                    self.add_to_board(list(record['pair']));self.add_connection(*record['pair'])
+            dialog.accept()
+        button.clicked.connect(apply);dialog.exec()
+
     def add_connection(self,source,target,source_port=None,target_port=None):
         if not self.save_layout(): return
         try:
@@ -1223,6 +1322,7 @@ class Window(QMainWindow):
     def remove_connection(self,pair):
         data=self.boards.get(self.active_board)
         data['edges']=[edge for edge in data['edges'] if tuple(edge)!=tuple(pair)]
+        for field in ('edge_styles','edge_categories','ports'):data.get(field,{}).pop('\n'.join(pair),None)
         self.boards.save()
         self.refresh_links()
 
@@ -1242,22 +1342,20 @@ class Window(QMainWindow):
     def copy_path(self, path):
         QApplication.clipboard().setText(path)
 
-    def create_in_folder(self, folder):
-        name, ok = QInputDialog.getText(self, 'Tạo ghi chú', 'Tên ghi chú:')
-        if ok:
-            try:
-                relative = self.vault.create(name, folder)
-                self.reload()
-                self.add_to_board([relative])
-                item = self.tree_items[relative]
-                parent = item.parent()
-                while parent:
-                    parent.setExpanded(True)
-                    parent = parent.parent()
-                self.list.setCurrentItem(item)
-                self.edit(relative)
-            except Exception as error:
-                QMessageBox.warning(self, 'Không tạo được', str(error))
+    def create_in_folder(self, folder, position=None):
+        try:
+            relative=self.vault.create_untitled(folder)
+            self.reload(preserve_documents=True)
+            self.add_to_board([relative])
+            if position is not None:self.board.cards[relative].setPos(position);self.save_layout()
+            self.list.setCurrentItem(self.tree_items[relative]);self.edit(relative)
+            return relative
+        except Exception as error:QMessageBox.warning(self,'Không tạo được',str(error))
+
+    def create_at(self,position):
+        folder=self.vault_pref('new_folder','')
+        if folder=='@selected':folder=self.selected_folder()
+        return self.create_in_folder(folder,position)
 
     def create(self):
         if not self.vault:
@@ -1283,6 +1381,11 @@ class Window(QMainWindow):
                 self.add_connection(source, target)
             except Exception as error:
                 QMessageBox.warning(self, 'Không nối được', str(error))
+
+    def flush_documents(self):
+        for document in list(self.documents.values()):
+            if not document.save():return False
+        return True
 
     def close_documents(self):
         for document in list(self.documents.values())[::-1]:
@@ -1328,6 +1431,10 @@ class Window(QMainWindow):
         card.setSelected(True)
         self.edit(name)
 
+    def change_type_filter(self,index):
+        if self.vault:self.set_vault_pref('type_filter',index)
+        self.filter(self.search.text())
+
     def filter(self, query):
         self.list.rebuilding = True
         def visit(item):
@@ -1337,7 +1444,10 @@ class Window(QMainWindow):
                 if query and show: item.setExpanded(True)
             else:
                 name = item.data(0, Qt.ItemDataRole.UserRole) or (self.boards.relative_path(item.data(0,BOARD)) if item.data(0,BOARD) else item.text(0))
-                show = query.casefold() in name.casefold()
+                kind=self.type_filter.currentIndex()
+                folder=item.data(0,Qt.ItemDataRole.UserRole+1) is not None
+                show=query.casefold() in name.casefold() and (kind==0 or (kind==1 and bool(item.data(0,Qt.ItemDataRole.UserRole))) or (kind==2 and bool(item.data(0,BOARD))))
+                if folder and kind:show=False
             item.setHidden(not show)
             return show
         root = self.list.invisibleRootItem()
@@ -1386,9 +1496,10 @@ def main():
     from version import VERSION
     if '--version' in sys.argv:
         print('Vision law '+VERSION);return
-    app = QApplication([sys.argv[0], '-name', 'vision-law'])
-    app.setApplicationName('Vision law');app.setApplicationVersion(VERSION)
-    app.setApplicationDisplayName('Vision law');app.setDesktopFileName('vision-law')
+    app = QApplication([sys.argv[0], '-name', 'vision-law-test' if __import__('test_profile').root() else 'vision-law'])
+    testing=bool(__import__('test_profile').root())
+    app.setApplicationName('Vision law TEST' if testing else 'Vision law');app.setApplicationVersion(VERSION)
+    app.setApplicationDisplayName('Vision law TEST' if testing else 'Vision law');app.setDesktopFileName('vision-law-test' if testing else 'vision-law')
     app.setWindowIcon(QIcon(str(Path(__file__).parent/'assets/vision-law.svg')))
     from runtime import configure_logging,default_vault,save_recovery,offer_recovery
     configure_logging();apply_theme(app)
@@ -1417,4 +1528,5 @@ def main():
     sys.exit(app.exec())
 
 if __name__ == '__main__':
-    main()
+    import runpy
+    runpy.run_module('launch_test',run_name='__main__')

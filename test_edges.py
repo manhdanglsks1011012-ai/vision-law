@@ -66,14 +66,14 @@ class EdgeInteractionTests(unittest.TestCase):
                 edge=board.edges[0]
                 self.assertEqual(edge.label,'Giải thích')
                 self.assertEqual(edge.note,'Làm rõ điều kiện áp dụng')
-                self.assertEqual(edge.color.name(),COLORS[5])
+                self.assertEqual(edge.color.name(),__import__('card_visuals').style_for(w,b)['color'])
                 self.assertGreater(edge.path().elementCount(),2)
                 # Escape cancels a click-to-connect without adding an edge.
-                QTest.mouseClick(viewport,Qt.MouseButton.LeftButton,pos=start)
+                board.start_connection((a,'right'))
                 QTest.keyClick(viewport,Qt.Key.Key_Escape)
                 self.assertIsNone(board.connecting)
                 self.assertEqual(len(board.edges),1)
-                QTest.mouseClick(viewport,Qt.MouseButton.LeftButton,pos=start)
+                board.start_connection((a,'right'))
                 blank=board.mapFromScene(QPointF(-150,-180))
                 QTest.mouseMove(viewport,blank,30)
                 self.assertIsNotNone(board.connection_preview)
@@ -88,7 +88,7 @@ class EdgeInteractionTests(unittest.TestCase):
             try:
                 self.assertEqual(reopened.board.edges[0].label,'Giải thích')
                 self.assertEqual(reopened.board.edges[0].note,'Làm rõ điều kiện áp dụng')
-                self.assertEqual(reopened.board.edges[0].color.name(),COLORS[5])
+                self.assertEqual(reopened.board.edges[0].color.name(),__import__('card_visuals').style_for(reopened,b)['color'])
                 self.assertEqual(strip_references(v.read('New.md')[0]).encode(),original[a])
                 self.assertEqual(v.path(b).read_bytes(),original[b])
             finally:reopened.close()

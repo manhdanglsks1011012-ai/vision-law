@@ -1,5 +1,7 @@
 # Vision law
 
+> **Nhánh thử nghiệm `1.1.0-test.1` (Claims 1–16):** chạy `./run-test.sh`. Dữ liệu được sao chép vào `.test-profile/vaults`, không đồng bộ với bản chính. Xem [hướng dẫn test](docs/TESTING-CLAIMS.md). Bản phát hành trên GitHub và app đã cài vẫn là 1.0.0.
+
 Ứng dụng ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch, dành cho việc học và liên kết các khái niệm pháp luật.
 
 Vision law được phát triển từ nhu cầu đọc luật trực quan: mỗi khái niệm là một thẻ, mỗi quan hệ có hướng và có thể phân loại theo **giải thích, ví dụ minh họa, phản biện, ngoại lệ** hoặc danh mục riêng.

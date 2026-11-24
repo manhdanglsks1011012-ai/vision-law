@@ -48,7 +48,7 @@ class SidebarTests(unittest.TestCase):
                 self.assertEqual(w.vault_pref('new_folder',''),'Luật/Dân sự')
                 with patch('app.QInputDialog.getText',return_value=('B',True)), patch.object(w,'edit'):
                     w.create()
-                self.assertTrue((Path(a)/'Luật/Dân sự/B.md').exists())
+                self.assertTrue((Path(a)/'Luật/Dân sự/Chưa đặt tên.md').exists())
                 e=Editor(w,name); e.input.setPlainText('Tự lưu [[B]]')
                 QTest.qWait(2200)
                 self.assertEqual(v.read(name)[0],'Tự lưu [[B]]')

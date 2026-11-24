@@ -1,4 +1,4 @@
-"""Append-only portable wikilinks; Markdown body is never rewritten by export."""
+"""Managed portable wikilinks with per-board provenance and independent note references."""
 import json,re
 from pathlib import Path
 from storage import atomic_write
@@ -38,8 +38,7 @@ def sync(vault,data):
     for board in data['boards']:
         ensure_categories(board)
         pairs={tuple(p) for p in board['edges']}
-        pairs.update(tuple(key.split('\n')) for key in board.get('edge_categories',{}))
-        pairs.update(tuple(key.split('\n')) for key in board.get('edge_styles',{}))
+
         categories={c['id']:c['name'] for c in board['relation_categories']}
         for pair in pairs:
             if len(pair)!=2:continue
@@ -49,15 +48,19 @@ def sync(vault,data):
                      'note':board.get('edge_styles',{}).get(key,{}).get('label','')}
             contributions.setdefault(source,{ }).setdefault(target,{})[board['id']]=context
     notes=vault.notes();updates=[]
-    for source,entries in contributions.items():
+    for source in notes:
         old,revision=vault.read(source);core,_=split_references(old)
-        history=read_manifest(old)
-        for target,contexts in entries.items():history.setdefault(target,{}).update(contexts)
+        previous=read_manifest(old)
+        # Note-created references survive board deletion. Board contributions
+        # are reconstructed from current edges, never imported in reverse.
+        history={target:{k:v for k,v in contexts.items() if k.startswith('note:')} for target,contexts in previous.items()}
+        history={k:v for k,v in history.items() if v}
+        for target,contexts in contributions.get(source,{}).items():history.setdefault(target,{}).update(contexts)
         existing=set()
         for target in re.findall(r'(?<!!)\[\[([^\]]+)\]\]',core):
             resolved=vault.resolve(target.split('|')[0].split('#')[0],source,notes)
             if resolved:existing.add(resolved)
-        updated=render(core,history,existing)
+        updated=render(core,history,existing) if history else core
         if old!=updated:updates.append((source,old,revision,updated))
     for source,old,revision,updated in updates:
         backup=vault.root/'.vision-law'/'reference-backups'/source
@@ -72,3 +75,19 @@ def remap(text,mapping):
     for target,contexts in entries.items():updated.setdefault(mapping(target),{}).update(contexts)
     payload=json.dumps(updated,ensure_ascii=False,separators=(',',':')).replace('-->','--\\u003e')
     return MANIFEST.sub(lambda _: '<!-- vision-law-references-data: '+payload+' -->',text)
+
+def note_reference(vault,source,target,categories=(),remove=False):
+    old,revision=vault.read(source);core,_=split_references(old);entries=read_manifest(old)
+    if remove:
+        entries.pop(target,None)
+        # Explicit note-level deletion also removes literal source wikilinks,
+        # preserving aliases as ordinary visible text.
+        pattern=re.compile(r'(?<!!)\[\[([^\]]+)\]\]')
+        def drop(match):
+            value=match[1];resolved=vault.resolve(value.split('|')[0].split('#')[0],source,vault.notes())
+            return (value.split('|',1)[1] if '|' in value else '') if resolved==target else match[0]
+        core=pattern.sub(drop,core)
+    else:entries.setdefault(target,{})['note:manual']={'name':'Ghi chú','categories':list(categories),'note':''}
+    existing={vault.resolve(x.split('|')[0].split('#')[0],source,vault.notes()) for x in re.findall(r'(?<!!)\[\[([^\]]+)\]\]',core)}
+    text=render(core,entries,existing) if entries else core
+    vault.save(source,text,revision)

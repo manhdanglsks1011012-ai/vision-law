@@ -27,10 +27,12 @@ def legacy_related(window,note,side):
     for source in ([note] if side=='out' else window.names):
         try:
             import re
-            from portable_refs import strip_references
-            core=strip_references(window.vault.read(source)[0])
+            from portable_refs import strip_references,read_manifest
+            original=window.vault.read(source)[0]
+            core=strip_references(original)
             links=[m.split('|',1)[0].split('#',1)[0] for m in re.findall(r'(?<!!)\[\[([^\]]+)\]\]',core)]
         except OSError: continue
+        links.extend(target.removesuffix('.md') for target in read_manifest(original))
         for link in links:
             target=window.vault.resolve(link,source,window.names)
             if target and (side=='out' or target==note):
@@ -161,15 +163,17 @@ class Dossier(Editor):
         self.scope.setFixedWidth(125);self.scope.setToolTip('Phạm vi liên hệ')
         self.scope.currentIndexChanged.connect(self.refresh_relations)
         toolbar.addWidget(self.scope)
+        from live_editor import FormattingToolbar
+        self.format_toolbar=FormattingToolbar(self.input);toolbar.addWidget(self.format_toolbar)
         self.search_relations=QLineEdit();self.search_relations.setPlaceholderText('Lọc liên hệ…')
         self.search_relations.textChanged.connect(self.refresh_relations);self.search_relations.hide()
         toolbar.addWidget(self.search_relations,1)
         toolbar.addStretch()
         left_toggle=QPushButton('◧');left_toggle.setToolTip('Ẩn/hiện liên hệ bên trái')
-        left_toggle.clicked.connect(lambda:self.panels['out'][0].setVisible(not self.panels['out'][0].isVisible()))
+        left_toggle.clicked.connect(lambda:self.panels['in'][0].setVisible(not self.panels['in'][0].isVisible()))
         toolbar.addWidget(left_toggle)
         right_toggle=QPushButton('◨');right_toggle.setToolTip('Ẩn/hiện liên hệ bên phải')
-        right_toggle.clicked.connect(lambda:self.panels['in'][0].setVisible(not self.panels['in'][0].isVisible()))
+        right_toggle.clicked.connect(lambda:self.panels['out'][0].setVisible(not self.panels['out'][0].isVisible()))
         toolbar.addWidget(right_toggle)
         options=QPushButton('⋯');options.setToolTip('Định dạng, đọc và quản lý nhóm');options.clicked.connect(self.note_menu);toolbar.addWidget(options)
         outer.addLayout(toolbar)
@@ -178,7 +182,7 @@ class Dossier(Editor):
             scroll=QScrollArea();scroll.setObjectName('relationsPanel');scroll.setWidgetResizable(True);scroll.setMinimumWidth(190)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             content=QWidget();scroll.setWidget(content);self.panels[side]=(scroll,content)
-        self.split.addWidget(self.panels['out'][0]);self.split.addWidget(self.center);self.split.addWidget(self.panels['in'][0])
+        self.split.addWidget(self.panels['in'][0]);self.split.addWidget(self.center);self.split.addWidget(self.panels['out'][0])
         self.split.setStretchFactor(0,0);self.split.setStretchFactor(1,1);self.split.setStretchFactor(2,0)
         self.split.setSizes([230,900,230]);outer.addWidget(self.split,1)
         self.dossier_chrome=[self.scope,self.search_relations,left_toggle,right_toggle,options]
@@ -198,6 +202,7 @@ class Dossier(Editor):
         for level in range(1,7):formatting.addAction('Tiêu đề '+str(level),lambda checked=False,n=level:self.input.heading(n))
         menu.addSeparator()
         menu.addAction('Lọc liên hệ…',lambda:(self.search_relations.show(),self.search_relations.setFocus()))
+        menu.addAction('Chọn liên kết đưa lên bảng…',lambda:self.window.import_note_relations(self.name))
         menu.addAction('Mẫu nhóm…',self.templates)
         menu.addAction('Chọn tài liệu đang mở…',self.stack_menu)
         menu.exec(self.cursor().pos())
@@ -217,7 +222,8 @@ class Dossier(Editor):
 
     def guard_links(self):
         text=self.input.toPlainText()
-        if text.count('[[')>self.previous_source.count('[['):
+        from live_editor import WIDTHS
+        if WIDTHS.sub('',text).count('[[')>WIDTHS.sub('',self.previous_source).count('[['):
             position=self.input.textCursor().position()
             self.input.blockSignals(True)
             self.input.setPlainText(self.previous_source)
@@ -252,6 +258,12 @@ class Dossier(Editor):
         return board['relation_categories']
 
     def save_groups(self):
+        from portable_refs import note_reference,read_manifest
+        board=self.window.boards.get(self.board_id);names={c['id']:c['name'] for c in self.config('out')}
+        for key,ids in board.get('edge_categories',{}).items():
+            source,target=key.split('\n')
+            if self.window.vault.path(source).exists() and 'note:manual' in read_manifest(self.window.vault.read(source)[0]).get(target,{}):
+                note_reference(self.window.vault,source,target,[names[i] for i in ids if i in names])
         self.window.boards.save()
         self.window.board.redraw_edges()
 
@@ -308,9 +320,10 @@ class Dossier(Editor):
 
     def add_relation(self,side,group_id,other):
         try:
-            self.window.add_to_board([self.name,other])
             pair=(self.name,other) if side=='out' else (other,self.name)
-            self.window.add_connection(*pair)
+            from portable_refs import note_reference
+            groups=[c['name'] for c in self.config(side) if c['id']==group_id]
+            note_reference(self.window.vault,*pair,groups)
             board=self.window.boards.get(self.board_id);ensure_categories(board)
             key='\n'.join(pair)
             if key in board.get('hidden_references',[]):board['hidden_references'].remove(key)
@@ -351,18 +364,38 @@ class Dossier(Editor):
         menu=QMenu(self)
         menu.addAction('Mở ghi chú',lambda:self.window.edit(record['other']))
         menu.addAction('Sao chép đường dẫn',lambda:self.window.copy_path(record['other']))
+        menu.addAction('Đưa liên kết lên bảng này',lambda:self.import_relation(record))
         if not self.scope.currentIndex():
             menu.addAction('Phân loại quan hệ…',lambda:self.assign_group(side,record['other']))
             menu.addAction('Lý do liên kết / màu…',lambda:self.edit_relation(record))
             menu.addAction('Đến trên bảng',lambda:self.locate(record['other']))
-            def remove():
-                board=self.window.boards.get(self.board_id);key='\n'.join(record['pair'])
-                if record['pair'] in self.window.connections:self.window.remove_connection(record['pair'])
-                hidden=board.setdefault('hidden_references',[])
-                if key not in hidden:hidden.append(key)
-                self.save_groups();self.refresh_all()
-            menu.addAction('Bỏ liên kết khỏi bảng này',remove)
+            menu.addAction('Xóa liên kết khỏi ghi chú…',lambda:self.delete_relation(record))
         menu.exec(self.cursor().pos())
+
+    def import_relation(self,record):
+        self.window.add_to_board(list(record['pair']))
+        self.window.add_connection(*record['pair']);self.refresh_all()
+
+    def delete_relation(self,record):
+        choice=QMessageBox.question(self,'Xóa liên kết','Xóa dẫn chiếu này khỏi ghi chú và các bảng sử dụng nó?',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
+        if choice!=QMessageBox.StandardButton.Yes:return
+        if not self.window.flush_documents():return
+        pair=tuple(record['pair']);key='\n'.join(pair)
+        for board in self.window.boards.data['boards']:
+            board['edges']=[e for e in board['edges'] if tuple(e)!=pair]
+            for field in ('ports','edge_categories','edge_styles'):board.get(field,{}).pop(key,None)
+        self.window.boards.save()
+        from portable_refs import note_reference
+        note_reference(self.window.vault,*pair,remove=True)
+        for doc in self.window.documents.values():
+            if doc.name==pair[0]:
+                # Reload only hidden/legacy references through the normal editor load.
+                old=self.window.vault.read(doc.name)[0]
+                doc.original_core=strip_references(old);doc.revision=self.window.vault.read(doc.name)[1]
+                body=__import__('card_visuals').META.sub('',doc.original_core)
+                if doc.body_heading_prefix and body.startswith(doc.body_heading_prefix):body=body[len(doc.body_heading_prefix):]
+                doc.input.setPlainText(body);doc.saved_source=body;doc.previous_source=body;doc.autosave_timer.stop();doc.message.setText('Đã lưu')
+        self.window.refresh_links();self.refresh_all()
 
     def edit_relation(self,record):
         self.window.board.edit_connection(record['pair'])
@@ -407,7 +440,7 @@ class Dossier(Editor):
                 if item.widget():
                     item.widget().hide()
                     item.widget().deleteLater()
-            heading=QLabel('DẪN TỚI →' if side=='out' else '← DẪN VÀO');heading.setObjectName('sectionTitle');layout.addWidget(heading)
+            heading=QLabel('DẪN TỚI →' if side=='out' else 'DẪN VÀO →');heading.setObjectName('sectionTitle');layout.addWidget(heading)
             all_boards=bool(self.scope.currentIndex())
             records=merged_relations(self.window,self.name,side,all_boards)
             groups=list(self.config(side))

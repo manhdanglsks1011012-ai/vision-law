@@ -11,7 +11,24 @@ BOARD = NOTE + 2
 class ExplorerItem(QTreeWidgetItem):
     def __lt__(self, other):
         a, b = self.data(0,FOLDER) is not None, other.data(0,FOLDER) is not None
-        return a if a != b else self.text(0).casefold() < other.text(0).casefold()
+        if a!=b:return a
+        tree=self.treeWidget();mode=tree.window.vault_pref('sort','name-asc') if tree and tree.window.vault else 'name-asc'
+        def key(item):
+            path=tree.window.vault.root/tree.relative(item) if tree and tree.window.vault else None
+            value=item.text(0).casefold()
+            if mode.startswith('modified'):
+                try:value=path.stat().st_mtime
+                except OSError:value=None
+            elif mode.startswith('created'):
+                from file_dates import birth_time
+                value=birth_time(path)
+            return value
+        first,second=key(self),key(other)
+        if first is None or second is None:
+            if first is not None:return True
+            if second is not None:return False
+        if first==second:return self.text(0).casefold()<other.text(0).casefold()
+        return first>second if mode.endswith('desc') else first<second
 
 class Explorer(QTreeWidget):
     def __init__(self, window):
@@ -33,6 +50,16 @@ class Explorer(QTreeWidget):
         self.itemCollapsed.connect(self.remember)
         self.currentItemChanged.connect(lambda *_: self.viewport().update())
         self.rebuilding=False
+
+    def sort_menu(self):
+        menu=QMenu(self)
+        choices=[('Tên tệp (A → Z)','name-asc'),('Tên tệp (Z → A)','name-desc'),('Chỉnh sửa (mới → cũ)','modified-desc'),('Chỉnh sửa (cũ → mới)','modified-asc'),('Ngày tạo (mới → cũ)','created-desc'),('Ngày tạo (cũ → mới)','created-asc')]
+        for label,key in choices:
+            action=menu.addAction(label);action.setCheckable(True);action.setChecked(self.window.vault_pref('sort','name-asc')==key)
+            action.triggered.connect(lambda checked=False,k=key:self.set_sort(k))
+        menu.exec(self.cursor().pos())
+    def set_sort(self,mode):
+        self.window.set_vault_pref('sort',mode);self.sortItems(0,Qt.SortOrder.AscendingOrder)
 
     def remember(self, *_):
         if self.rebuilding or not self.window.vault: return

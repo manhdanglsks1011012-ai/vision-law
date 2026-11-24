@@ -26,7 +26,7 @@ class PortableReferenceTests(unittest.TestCase):
                 self.assertNotIn(START,doc.input.toPlainText());self.assertNotIn('Dẫn chiếu',doc.preview.toPlainText())
                 self.assertTrue(doc.save());self.assertIn('Bản nháp',v.read(a)[0]);self.assertIn('[[B]]',v.read(a)[0])
                 exported=v.read(a)[0];w.boards.save();self.assertEqual(v.read(a)[0],exported)
-                w.remove_connection((a,b));self.assertIn('[[B]]',v.read(a)[0])
+                w.remove_connection((a,b));self.assertNotIn('[[B]]',v.read(a)[0])
                 self.assertTrue((v.root/'.vision-law/reference-backups'/a).exists())
                 # An actual external content edit is still rejected, keeping the draft.
                 doc.input.insertPlainText('another draft')

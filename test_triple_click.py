@@ -42,11 +42,11 @@ class TripleClickTests(unittest.TestCase):
                     QTest.qWait(20)
                 self.assertIsNotNone(board.edge_editor);board.edge_editor.close()
             finally:w.close()
-    def test_tier_palette_migration_preserves_custom_color(self):
+    def test_tier_palette_migration_normalizes_color_to_tier(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('A');b=v.create('B');store=Boards(v)
             store.data.pop('tier_palette',None)
             store.get(store.data['active'])['styles']={a:{'tier':1,'color':OLD_TIER_COLORS[0]},b:{'tier':10,'color':'#123456','custom_color':True}}
             store.save();migrated=Boards(v);styles=migrated.get(migrated.data['active'])['styles']
             self.assertEqual(styles[a]['color'],COLORS[0]);self.assertEqual(COLORS[0],'#f06464')
-            self.assertEqual(styles[b]['color'],'#123456');self.assertEqual(COLORS[9],'#9ba0a8')
+            self.assertEqual(styles[b]['color'],COLORS[9]);self.assertEqual(COLORS[9],'#9ba0a8')

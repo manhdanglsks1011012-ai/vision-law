@@ -54,6 +54,10 @@ class Boards:
                     tier=max(1,min(10,int(style.get('tier',1))))
                     if not style.get('custom_color') and style.get('color')==previous[tier-1]:style['color']=COLORS[tier-1]
             self.data['tier_palette']=3
+        from card_visuals import COLORS
+        for board in self.data['boards']:
+            for style in board.get('styles',{}).values():
+                tier=max(1,min(10,int(style.get('tier',1))));style.update(tier=tier,color=COLORS[tier-1],custom_color=False)
         identities={b['id'] for b in self.data['boards']}
         self.data['open']=[i for i in self.data.get('open',[]) if i in identities]
         if self.data.get('active') not in identities:self.data['active']=self.data['boards'][0]['id']

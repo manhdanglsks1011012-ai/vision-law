@@ -2,7 +2,7 @@
 from pathlib import Path
 from PyQt6.QtCore import QObject,QEvent,Qt,QSize
 from PyQt6.QtGui import QKeyEvent,QIcon
-from PyQt6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QLabel,QListWidget,QListWidgetItem,QAbstractItemView,QPlainTextEdit,QLineEdit
+from PyQt6.QtWidgets import QApplication,QWidget,QFrame,QVBoxLayout,QLabel,QListWidget,QListWidgetItem,QAbstractItemView,QPlainTextEdit,QTextEdit,QLineEdit
 
 class PageSwitcher(QObject):
     def __init__(self,window):
@@ -49,7 +49,7 @@ class PageSwitcher(QObject):
                 self.held=True;self.used=False;self.target=QApplication.focusWidget()
             else:
                 if self.used:self.finish(True)
-                elif self.held and isinstance(self.target,(QPlainTextEdit,QLineEdit)):
+                elif self.held and isinstance(self.target,(QPlainTextEdit,QTextEdit,QLineEdit)):
                     self.replaying=True
                     try:
                         QApplication.sendEvent(self.target,QKeyEvent(QEvent.Type.KeyPress,Qt.Key.Key_Tab,Qt.KeyboardModifier.NoModifier,'\t'))

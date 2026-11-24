@@ -44,7 +44,8 @@ class DossierTests(unittest.TestCase):
                 entry.scope.setCurrentIndex(0);self.assertIn(foreign,entry.candidates)
                 entry.input.setText('[[B1');self.assertEqual(entry.candidates,[others[1]])
                 # Forward/input relation and a custom group are the same board relation.
-                doc.add_relation('in',None,others[2]);self.assertIn((others[2],a),w.connections)
+                doc.add_relation('in',None,others[2]);self.assertNotIn((others[2],a),w.connections)
+                self.assertIn('note:manual',__import__('portable_refs').read_manifest(v.read(others[2])[0])[a])
                 doc.input.setPlainText('Bản nháp chưa lưu')
                 doc.input.setPlainText('Bản nháp [[Không cho phép]]')
                 self.assertEqual(doc.input.toPlainText(),'Bản nháp chưa lưu')
@@ -53,6 +54,7 @@ class DossierTests(unittest.TestCase):
                 w.edit(a);self.assertEqual(len(w.documents),2)
                 self.assertIs(w.documents[a],doc)
                 self.assertEqual(doc.input.toPlainText(),'Bản nháp chưa lưu')
+                w.prefs.set('autosave',False)
                 with patch('app.QMessageBox.question',return_value=QMessageBox.StandardButton.Cancel):
                     self.assertFalse(w.close_documents())
                 self.assertIn(a,w.documents)
@@ -85,7 +87,8 @@ class DossierTests(unittest.TestCase):
                 with patch('dossier.QInputDialog.getText',return_value=('New',True)),patch('dossier.QInputDialog.getItem',return_value=('Gốc vault',True)):
                     entry.choose()
                 self.assertTrue(v.path('New.md').exists())
-                self.assertIn((a,'New.md'),w.connections)
+                self.assertNotIn((a,'New.md'),w.connections)
+                self.assertIn('[[New]]',v.read(a)[0])
                 self.assertIs(w.documents[a],doc)
             finally:w.close()
 
@@ -101,8 +104,10 @@ class DossierTests(unittest.TestCase):
                 entry=next(e for e in doc.findChildren(LinkEntry) if e.side=='out' and e.isVisible())
                 entry.input.setText('[[B');self.app.processEvents()
                 self.assertEqual(entry.candidates,[b]);entry.results.setCurrentRow(0);entry.choose()
-                self.assertIn((a,b),w.connections)
+                self.assertNotIn((a,b),w.connections)
+                self.assertIn('[[B]]',v.read(a)[0])
                 self.assertEqual({n:strip_references(v.read(n)[0]).encode() for n in v.notes()},originals)
                 w.edit(b);self.app.processEvents()
-                self.assertEqual(len(related(w,b,'in')),1)
+                self.assertEqual(len(related(w,b,'in')),0)
+                self.assertEqual(len(__import__('dossier').legacy_related(w,b,'in')),1)
             finally:w.close()

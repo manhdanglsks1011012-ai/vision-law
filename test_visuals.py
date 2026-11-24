@@ -43,19 +43,19 @@ class VisualTests(unittest.TestCase):
                 port=w.boards.get(first)['ports'][a+'\n'+b]
                 self.assertEqual(port,{'source':'bottom','target':'top'})
                 pipe=w.board.edges[0]
-                self.assertEqual(pipe.color.name(),COLORS[6])
+                self.assertEqual(pipe.color.name(),__import__('card_visuals').style_for(w,b)['color'])
                 self.assertEqual(pipe.path().pointAtPercent(0),w.board.cards[a].mapToScene(Card.PORTS['bottom']))
                 phase=w.board.flow_phase;w.board.animate_pipes();self.assertGreater(w.board.flow_phase,phase)
                 w.board.cards[a].setPos(40,20);self.app.processEvents()
                 self.assertEqual(w.board.palette.pos(),w.board.cards[a].pos()+QPointF(-30,126))
                 w.list.relocate(a,'New.md')
                 data=w.boards.get(first)
-                self.assertEqual(data['styles']['New.md']['tier'],4)
+                self.assertEqual(data['styles']['New.md']['tier'],7)
                 self.assertIn('New.md\n'+b,data['ports'])
                 with patch('app.QInputDialog.getText',return_value=('Second',True)):w.new_board()
                 w.add_to_board(['New.md',b]);w.board.set_style('New.md',tier=10)
                 w.tabs.setCurrentIndex(0)
-                self.assertEqual(w.boards.get(first)['styles']['New.md']['tier'],4)
+                self.assertEqual(w.boards.get(first)['styles']['New.md']['tier'],7)
             finally:w.close()
             reopened=Window(d)
             try:

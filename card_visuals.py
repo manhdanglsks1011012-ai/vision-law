@@ -25,7 +25,7 @@ def style_for(window,name):
     if not window.boards or not window.active_board: return {'tier':1,'color':COLORS[0]}
     data=window.boards.get(window.active_board).get('styles',{}).get(name,{})
     tier=max(1,min(10,int(data.get('tier',1))))
-    return {'tier':tier,'color':data.get('color',COLORS[tier-1])}
+    return {'tier':tier,'color':COLORS[tier-1]}
 
 def orthogonal_path(a,b,source_side='right'):
     path=QPainterPath(a)

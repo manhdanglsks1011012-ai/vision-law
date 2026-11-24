@@ -6,7 +6,12 @@ from PyQt6.QtWidgets import (QDialog, QFormLayout, QComboBox, QSpinBox, QCheckBo
 DEFAULT_KEYS={'new':'Ctrl+N', 'folder':'Ctrl+Shift+N', 'search':'Ctrl+Shift+F', 'vault':'Ctrl+O', 'settings':'Ctrl+,'}
 class Preferences:
     def __init__(self):
-        self.store=QSettings('VisionLaw', 'VisionLaw')
+        from test_profile import root
+        base=root()
+        if base:
+            base.mkdir(parents=True,exist_ok=True)
+            self.store=QSettings(str(base/'settings.ini'),QSettings.Format.IniFormat)
+        else:self.store=QSettings('VisionLaw', 'VisionLaw')
     def get(self, key, default):
         return self.store.value(key, default, type=type(default))
     def set(self,key,value): self.store.setValue(key,value)
@@ -30,7 +35,7 @@ class SettingsDialog(QDialog):
         self.size=QSpinBox(); self.size.setRange(12,24); self.size.setValue(window.prefs.get('editor_size',15))
         form.addRow('Cỡ chữ soạn thảo',self.size)
         self.autosave=QCheckBox('Tự lưu sau 2 giây ngừng nhập')
-        self.autosave.setChecked(window.prefs.get('autosave',False)); form.addRow(self.autosave)
+        self.autosave.setChecked(window.prefs.get('autosave',True)); form.addRow(self.autosave)
         self.grid=QCheckBox('Hiện lưới chấm trên bảng'); self.grid.setChecked(window.prefs.get('grid',True)); form.addRow(self.grid)
         self.triple_click=QCheckBox('Bấm nhanh 3 lần lên đường ống để bỏ liên kết')
         self.triple_click.setChecked(window.prefs.get('triple_click_unlink',True))
@@ -40,7 +45,7 @@ class SettingsDialog(QDialog):
         for key,label in [('new','Tạo ghi chú'),('folder','Tạo thư mục'),('search','Tìm kiếm'),('vault','Đổi vault'),('settings','Cài đặt')]:
             field=QKeySequenceEdit(QKeySequence(window.prefs.get('key_'+key,DEFAULT_KEYS[key])))
             self.keys[key]=field; form.addRow(label,field)
-        form.addRow(QLabel('Lưu thủ công: Ctrl+S • Cấu hình vị trí ghi chú được nhớ riêng từng vault.'))
+        form.addRow(QLabel('Tự lưu mặc định • Ctrl+S lưu ngay • Vị trí ghi chú được nhớ riêng từng vault.'))
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText('Lưu cài đặt')
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Hủy')
