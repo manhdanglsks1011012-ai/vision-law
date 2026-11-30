@@ -10,7 +10,8 @@ class Boards:
         self.vault=vault;self._reference_signature=None;self._files={};self._revisions={}
         self.path=vault.root/'.vision-law'/'boards.json'  # legacy, retained as a backup
         self.session_path=vault.root/'.vision-law'/'board-files.json'
-        if self.session_path.exists():
+        had_session=self.session_path.exists()
+        if had_session:
             self.data=json.loads(self.session_path.read_text(encoding='utf-8'))
             self.data['boards']=[]
             for path in self.files():
@@ -22,8 +23,6 @@ class Boards:
                 board['name']=path.stem
                 self._files[board['id']]=str(path.relative_to(vault.root));self._revisions[board['id']]=fingerprint(text)
                 self.data['boards'].append(board)
-            if not self.data['boards']:
-                board=self.make('Bảng mới');self.data['boards']=[board]
         else:
             if self.path.exists():
                 text=self.path.read_text(encoding='utf-8');self.data=json.loads(text)
@@ -60,8 +59,10 @@ class Boards:
                 tier=max(1,min(10,int(style.get('tier',1))));style.update(tier=tier,color=COLORS[tier-1],custom_color=False)
         identities={b['id'] for b in self.data['boards']}
         self.data['open']=[i for i in self.data.get('open',[]) if i in identities]
-        if self.data.get('active') not in identities:self.data['active']=self.data['boards'][0]['id']
-        if self.data['active'] not in self.data['open']:self.data['open'].append(self.data['active'])
+        if not self.data['open'] and not had_session and self.data['boards']:
+            self.data['open']=[self.data['boards'][0]['id']]
+        if not self.data['open']:self.data['active']=None
+        elif self.data.get('active') not in self.data['open']:self.data['active']=self.data['open'][0]
         self.save()
 
     def files(self):
@@ -94,7 +95,16 @@ class Boards:
                 for name in key.split('\n'):path(name)
                 if field=='edge_categories' and (not isinstance(value,list) or not all(isinstance(c,str) for c in value)):fail()
                 if field in ('ports','edge_styles') and not isinstance(value,dict):fail()
+                if field=='edge_styles' and 'route_gap' in value:
+                    gap=value['route_gap']
+                    if not isinstance(gap,(int,float)) or isinstance(gap,bool) or not math.isfinite(gap) or not 16<=gap<=10000:fail()
                 if field=='ports' and any(port not in ('left','right','top','bottom') for port in value.values()):fail()
+        if type(board.get('visible_tier',0)) is not int or not 0<=board.get('visible_tier',0)<=10:fail()
+        if 'visible_tiers' in board and (not isinstance(board['visible_tiers'],list) or any(type(t) is not int or not 1<=t<=10 for t in board['visible_tiers'])):fail()
+        from board_regions import validate_regions
+        validate_regions(board)
+        from branch_graph import validate as validate_branches
+        validate_branches(board,path)
         if 'view' in board:
             view=board['view']
             if not isinstance(view,dict) or not isinstance(view.get('scale'),(int,float)) or not math.isfinite(view['scale']) or view['scale']<=0:fail()
@@ -134,7 +144,7 @@ class Boards:
         old.rename(new);self._files[identity]=str(new.relative_to(self.vault.root));self.get(identity)['name']=new.stem;self.save()
     def sync_references(self):
         from portable_refs import sync
-        relevant=[{k:v for k,v in b.items() if k in ('id','name','edges','edge_categories','relation_categories','edge_styles','dossiers')} for b in self.data['boards']]
+        relevant=[{k:v for k,v in b.items() if k in ('id','name','edges','edge_categories','relation_categories','edge_styles','dossiers','branch_links')} for b in self.data['boards']]
         signature=json.dumps(relevant,ensure_ascii=False,sort_keys=True)
         if signature!=self._reference_signature:sync(self.vault,self.data);self._reference_signature=signature
     def save(self):

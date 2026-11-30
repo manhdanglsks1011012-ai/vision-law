@@ -47,7 +47,7 @@ class ClaimIntegrationTests(unittest.TestCase):
             v=Vault(d);a=v.create('Old');b=v.create('B');w=self.window(d);w.add_connection(a,b)
             text,rev=v.read(a);v.save(a,with_details('Nội dung\n\n'+'Dài\n'*80,'Tên mới đầy đủ','Mô tả mới'),rev)
             card=w.board.cards[a];card.reload_text();self.assertIn('Tên mới đầy đủ',card.toolTip());self.assertNotIn('Old.md',card.toolTip())
-            card.setSelected(True);self.app.processEvents();preview=w.board.quick_preview
+            w.board.centerOn(card);QTest.mouseClick(w.board.viewport(),Qt.MouseButton.LeftButton,pos=w.board.mapFromScene(card.mapToScene(QPointF(100,60))));self.app.processEvents();preview=w.board.quick_preview
             self.assertTrue(preview.isVisible());self.assertEqual(preview.title.text(),'Tên mới đầy đủ');self.assertIn('Nội dung',preview.body.toPlainText())
             self.assertGreater(preview.body.verticalScrollBar().maximum(),0)
             for i,color in enumerate(COLORS):
@@ -88,12 +88,12 @@ class ClaimIntegrationTests(unittest.TestCase):
             self.assertIn('Thu nhỏ',tips);self.assertIn('Đóng cửa sổ ghi chú',tips);self.assertIsNotNone(tabs.tabBar().plus)
             w.close()
 
-    def test_snap_both_axes_weak_and_rewire_preserves_relation(self):
+    def test_ctrl_snap_axes_and_rewire_preserves_relation(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('A');b=v.create('B');w=self.window(d);card=w.board.cards[b]
             w.board.cards[a].setPos(0,0);card.setPos(500,300)
-            snapped=w.board.snap_position(card,QPointF(2,303));self.assertEqual(snapped.x(),0);self.assertEqual(snapped.y(),303)
-            snapped=w.board.snap_position(card,QPointF(500,2));self.assertEqual(snapped.y(),0)
+            snapped=w.board.snap_position(card,QPointF(.5,303),True);self.assertEqual(snapped.x(),0);self.assertEqual(snapped.y(),303)
+            snapped=w.board.snap_position(card,QPointF(500,.5),True);self.assertEqual(snapped.y(),0)
             free=w.board.snap_position(card,QPointF(30,30));self.assertEqual(free,QPointF(30,30))
             w.add_connection(a,b,'right','left');old=v.read(a)[0];w.board.begin_rewire((a,b),'target');self.assertTrue(w.board.finish_rewire((b,'bottom')))
             self.assertEqual(v.read(a)[0],old);self.assertEqual(w.boards.get(w.active_board)['ports'][a+'\n'+b]['target'],'bottom')

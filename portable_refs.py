@@ -35,6 +35,8 @@ def render(core,entries,existing=None):
 def sync(vault,data):
     from relation_types import ensure_categories
     contributions={}
+    notes=vault.reference_index.names if hasattr(vault,'reference_index') else vault.notes()
+    known=set(notes)
     for board in data['boards']:
         ensure_categories(board)
         pairs={tuple(p) for p in board['edges']}
@@ -43,12 +45,18 @@ def sync(vault,data):
         for pair in pairs:
             if len(pair)!=2:continue
             source,target=pair;key='\n'.join(pair)
-            if not vault.path(source).exists():continue
+            if source not in known:continue
             context={'name':board['name'],'categories':[categories[c] for c in board.get('edge_categories',{}).get(key,[]) if c in categories],
                      'note':board.get('edge_styles',{}).get(key,{}).get('label','')}
             contributions.setdefault(source,{ }).setdefault(target,{})[board['id']]=context
-    notes=vault.notes();updates=[]
-    for source in notes:
+        from branch_graph import contributions as branch_contributions
+        for source,target,key,context in branch_contributions(board):
+            if source in known:contributions.setdefault(source,{}).setdefault(target,{})[key]=context
+    previous_contributions=getattr(vault,'_portable_contributions',None)
+    affected=notes if previous_contributions is None else sorted(source for source in set(contributions)|set(previous_contributions) if contributions.get(source)!=previous_contributions.get(source))
+    updates=[]
+    for source in affected:
+        if source not in known or not vault.path(source).exists():continue
         old,revision=vault.read(source);core,_=split_references(old)
         previous=read_manifest(old)
         # Note-created references survive board deletion. Board contributions
@@ -66,6 +74,7 @@ def sync(vault,data):
         backup=vault.root/'.vision-law'/'reference-backups'/source
         if not backup.exists():atomic_write(backup,old)
         vault.save(source,updated,revision)
+    vault._portable_contributions=contributions
     return [u[0] for u in updates]
 
 def remap(text,mapping):
@@ -78,16 +87,17 @@ def remap(text,mapping):
 
 def note_reference(vault,source,target,categories=(),remove=False):
     old,revision=vault.read(source);core,_=split_references(old);entries=read_manifest(old)
+    notes=vault.reference_index.names if hasattr(vault,'reference_index') else vault.notes()
     if remove:
         entries.pop(target,None)
         # Explicit note-level deletion also removes literal source wikilinks,
         # preserving aliases as ordinary visible text.
         pattern=re.compile(r'(?<!!)\[\[([^\]]+)\]\]')
         def drop(match):
-            value=match[1];resolved=vault.resolve(value.split('|')[0].split('#')[0],source,vault.notes())
+            value=match[1];resolved=vault.resolve(value.split('|')[0].split('#')[0],source,notes)
             return (value.split('|',1)[1] if '|' in value else '') if resolved==target else match[0]
         core=pattern.sub(drop,core)
     else:entries.setdefault(target,{})['note:manual']={'name':'Ghi chú','categories':list(categories),'note':''}
-    existing={vault.resolve(x.split('|')[0].split('#')[0],source,vault.notes()) for x in re.findall(r'(?<!!)\[\[([^\]]+)\]\]',core)}
+    existing={vault.resolve(x.split('|')[0].split('#')[0],source,notes) for x in re.findall(r'(?<!!)\[\[([^\]]+)\]\]',core)}
     text=render(core,entries,existing) if entries else core
     vault.save(source,text,revision)

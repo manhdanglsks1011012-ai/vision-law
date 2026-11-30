@@ -1,7 +1,7 @@
 import tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtTest import QTest
 from app import Window
@@ -26,7 +26,7 @@ class RenameIntegrationTests(unittest.TestCase):
                 w.edit(b);other=w.documents[b];other.input.insertPlainText('Bản nháp đang viết.\n')
                 w.edit(a);doc=w.documents[a];doc.input.setPlainText('Nội dung luật');group,tabs=w.desk.locate(doc)
                 from note_picker import NotePicker
-                picker=NotePicker(w);picker.rows[a].setSelected(True)
+                picker=NotePicker(w);picker.rows[a].setCheckState(0, Qt.CheckState.Checked)
                 doc.title_field.setText('Luật thi hành án dân sự');self.assertTrue(doc.save());new=doc.name
                 self.assertEqual(picker.selected_names(),[new]);self.assertIn(new,picker.rows);self.assertNotIn(a,picker.rows);picker.close()
                 self.assertEqual(new,'Luật thi hành án dân sự.md');self.assertFalse(v.path(a).exists());self.assertTrue(v.path(new).exists())

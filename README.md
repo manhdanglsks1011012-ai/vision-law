@@ -1,6 +1,6 @@
 # Vision law
 
-> **Nhánh thử nghiệm `1.1.0-test.2` (Claims 1–16):** chạy `./run-test.sh`. Dữ liệu được sao chép vào `.test-profile/vaults`, không đồng bộ với bản chính. Xem [hướng dẫn test](docs/TESTING-CLAIMS.md). Bản phát hành trên GitHub và app đã cài vẫn là 1.0.0.
+> **Bản 1.1.0**, chốt từ test .105. Chạy mã nguồn bằng `./run-test.sh` sẽ dùng cấu hình và bản sao vault riêng trong `.test-profile/vaults`; bản đóng gói dùng vault thông thường. Xem [hướng dẫn](docs/USER-GUIDE.md).
 
 Ứng dụng ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch, dành cho việc học và liên kết các khái niệm pháp luật.
 
@@ -17,7 +17,7 @@ Mở [Releases](https://github.com/manhdanglsks1011012-ai/vision-law/releases) v
 - **Portable `.tar.gz`**: giải nén và chạy `./app/vision-law`, hoặc `./install-user.sh` để thêm vào menu ứng dụng.
 - **Ubuntu `.deb`**: cài qua trình quản lý gói.
 
-Bản 1.0.0 được kiểm tra trên **Ubuntu 26.04 x86_64, glibc 2.43**. Không cần cài Python cho bản đóng gói. Windows và Linux cũ hơn chưa được xác nhận.
+Gói Linux được kiểm tra trên **Ubuntu 26.04 x86_64, glibc 2.43**. Không cần cài Python cho bản đóng gói. Windows và Linux cũ hơn chưa được xác nhận.
 
 ## Chức năng chính
 

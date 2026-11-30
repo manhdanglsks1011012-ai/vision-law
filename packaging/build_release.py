@@ -1,12 +1,18 @@
 """Package an already-built PyInstaller onedir; never includes personal vaults."""
 from pathlib import Path
-import shutil,subprocess,tarfile,hashlib,json,platform
+import shutil,subprocess,tarfile,hashlib,json,platform,tempfile
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'release'; VERSION='1.0.0'
+import sys
+sys.path.insert(0,str(ROOT))
+from version import VERSION
+OUT=ROOT/'release'
+if subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip():
+    raise RuntimeError('Commit the reviewed source before packaging; source archive must match the binary.')
 NAME=f'vision-law-{VERSION}-linux-x86_64'
 def copy(a,b):
     b.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(a,b)
-stage=OUT/NAME
+workspace=tempfile.TemporaryDirectory(prefix='stage-'+VERSION+'-',dir=OUT)
+stage=Path(workspace.name)/NAME
 stage.mkdir(parents=True,exist_ok=True)
 shutil.copytree(ROOT/'build-dist/vision-law',stage/'app',dirs_exist_ok=True)
 for name in ('install-user.sh','uninstall-user.sh'):copy(ROOT/'packaging'/name,stage/name)
@@ -33,12 +39,15 @@ manifest={'version':VERSION,'platform':platform.platform(),'python':platform.pyt
 (stage/'BUILD-INFO.json').write_text(json.dumps(manifest,indent=2)+'\n')
 source=OUT/f'vision-law-{VERSION}-source.tar.gz'
 files=subprocess.check_output(['git','ls-files'],cwd=ROOT,text=True).splitlines()
+for name in files:
+    if any(part in ('.test-profile','demo-vault','.env','.git','release','build-dist','.build-venv') for part in Path(name).parts):
+        raise RuntimeError('Private/generated path tracked in source: '+name)
 with tarfile.open(source,'w:gz',compresslevel=6) as archive:
     for name in files:archive.add(ROOT/name,arcname=f'vision-law-{VERSION}-source/'+name)
 copy(source,stage/source.name)
 portable=OUT/(NAME+'.tar.gz')
 with tarfile.open(portable,'w:gz',compresslevel=6) as archive:archive.add(stage,arcname=NAME)
-debroot=OUT/'deb-root';debroot.mkdir(exist_ok=True)
+debroot=Path(workspace.name)/'deb-root';debroot.mkdir(exist_ok=True)
 shutil.copytree(stage/'app',debroot/'opt/vision-law',dirs_exist_ok=True)
 copy(ROOT/'packaging/vision-law.desktop',debroot/'usr/share/applications/vision-law.desktop')
 copy(ROOT/'assets/vision-law.svg',debroot/'usr/share/icons/hicolor/scalable/apps/vision-law.svg')

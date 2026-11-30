@@ -27,8 +27,21 @@ def style_for(window,name):
     tier=max(1,min(10,int(data.get('tier',1))))
     return {'tier':tier,'color':COLORS[tier-1]}
 
-def orthogonal_path(a,b,source_side='right'):
+def orthogonal_path(a,b,source_side='right',target_side=None,top_rail=None,bottom_rail=None,left_rail=None,right_rail=None):
     path=QPainterPath(a)
+    if source_side=='top' and target_side=='top':
+        rail=min(a.y(),b.y())-64 if top_rail is None else min(top_rail,min(a.y(),b.y())-16)
+        path.lineTo(QPointF(a.x(),rail));path.lineTo(QPointF(b.x(),rail));path.lineTo(b)
+        return path
+    if source_side=='bottom' and target_side=='bottom':
+        rail=max(a.y(),b.y())+64 if bottom_rail is None else max(bottom_rail,max(a.y(),b.y())+16)
+        path.lineTo(QPointF(a.x(),rail));path.lineTo(QPointF(b.x(),rail));path.lineTo(b)
+        return path
+    if source_side==target_side and source_side in ('left','right'):
+        if source_side=='left':rail=min(a.x(),b.x())-64 if left_rail is None else min(left_rail,min(a.x(),b.x())-16)
+        else:rail=max(a.x(),b.x())+64 if right_rail is None else max(right_rail,max(a.x(),b.x())+16)
+        path.lineTo(QPointF(rail,a.y()));path.lineTo(QPointF(rail,b.y()));path.lineTo(b)
+        return path
     if abs(a.x()-b.x())<0.01 or abs(a.y()-b.y())<0.01:
         path.lineTo(b)
     else:
@@ -37,45 +50,88 @@ def orthogonal_path(a,b,source_side='right'):
         path.lineTo(b)
     return path
 
+def stack_pipes_by_length(items):
+    """Shorter routes paint and receive clicks above longer routes, below cards."""
+    for item in items:
+        length=item.path().length();item._base_z=-2+1/(1+length/1000);item.setZValue(item._base_z)
+
+def geometry_property(name):
+    def get(self):return self.__dict__.get('_'+name)
+    def set(self,value):
+        self.__dict__['_'+name]=value;self._text_rect_cache={};self._bounds_cache=None
+    return property(get,set)
+
 class Pipe(QGraphicsPathItem):
-    def __init__(self,path,color,board,label='',note=''):
+    label=geometry_property('label');note=geometry_property('note');target_side=geometry_property('target_side');label_slot=geometry_property('label_slot')
+    def __init__(self,path,color,board,label='',note='',target_side=None):
         super().__init__(path)
         self.color=QColor(color); self.board=board
         self.label=label
-        self.note=note
+        self.note=note;self.target_side=target_side;self.label_slot=0
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAcceptHoverEvents(True)
         self.setPen(QPen(self.color,10,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
         self.setZValue(-1)
+    def hoverEnterEvent(self,event):
+        if hasattr(self.board,'set_hover_connection'):self.board.set_hover_connection(self.data(0))
+        super().hoverEnterEvent(event)
+    def hoverLeaveEvent(self,event):
+        if hasattr(self.board,'set_hover_connection') and getattr(self.board,'hovered_connection',None)==self.data(0):self.board.set_hover_connection(None)
+        super().hoverLeaveEvent(event)
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
             self.board.edit_connection(self.data(0));event.accept();return
         super().mousePressEvent(event)
 
+    def setData(self,key,value):
+        super().setData(key,value)
+        self._text_rect_cache={};self._bounds_cache=None
+    def setPath(self,path):
+        self._text_rect_cache={};self._bounds_cache=None
+        super().setPath(path)
+        self._text_rect_cache={};self._bounds_cache=None
     def text_rect(self,text,below=False):
+        key=(text,below,self.target_side,self.label_slot,self.data(0))
+        cache=getattr(self,'_text_rect_cache',None)
+        if cache is None:self._text_rect_cache={};cache=self._text_rect_cache
+        if key not in cache:cache[key]=self._text_rect(text,below)
+        return cache[key]
+    def _text_rect(self,text,below=False):
         from PyQt6.QtCore import QRectF
-        path=self.path()
-        horizontal=[]
-        for i in range(1,path.elementCount()):
-            a,b=path.elementAt(i-1),path.elementAt(i)
-            if abs(a.y-b.y)<0.01 and abs(a.x-b.x)>0.01:
-                horizontal.append((abs(a.x-b.x),QPointF((a.x+b.x)/2,a.y)))
-        if horizontal:
-            center=max(horizontal,key=lambda segment:segment[0])[1]
-        else:
-            a,b=path.pointAtPercent(0),path.pointAtPercent(1)
-            center=QPointF((a.x()+b.x())/2,max(a.y(),b.y()))
-        font=QFont('Sans Serif',9)
-        width=min(360,QFontMetricsF(font).horizontalAdvance(text)+20)
-        return QRectF(center.x()-width/2,center.y()+12 if below else center.y()-40,width,28)
+        path=self.path();end=path.pointAtPercent(1);side=self.target_side
+        if side is None:
+            side='left'
+            for i in range(path.elementCount()-1,0,-1):
+                a,b=path.elementAt(i-1),path.elementAt(i)
+                if abs(a.x-b.x)+abs(a.y-b.y)<.01:continue
+                side=('left' if b.x>a.x else 'right') if abs(a.y-b.y)<.01 else ('top' if b.y>a.y else 'bottom')
+                break
+        font=QFont('Sans Serif',9);width=min(360,QFontMetricsF(font).horizontalAdvance(text)+20)
+        slot=self.label_slot*36
+        if side in ('left','right'):
+            x=end.x()-width-18 if side=='left' else end.x()+18
+            rect=QRectF(x,end.y()+12+slot if below else end.y()-40-slot,width,28)
+            cards=getattr(self.board,'cards',{});pair=self.data(0)
+            if pair and pair[0] in cards and pair[1] in cards:
+                source=cards[pair[0]].mapRectToScene(cards[pair[0]].rect());target=cards[pair[1]].mapRectToScene(cards[pair[1]].rect())
+                if rect.intersects(source):rect=QRectF(target.left()+14,target.bottom()+12+slot if below else target.top()-40-slot,width,28)
+            return rect
+        x=end.x()-width-14 if below else end.x()+14
+        y=end.y()-44-slot if side=='top' else end.y()+16+slot
+        return QRectF(x,y,width,28)
 
     def label_rect(self):return self.text_rect(self.label)
 
     def note_rect(self):return self.text_rect(self.note,True)
 
     def boundingRect(self):
+        cached=getattr(self,'_bounds_cache',None)
+        if cached is not None:return cached
+        if self.label is None:return super().boundingRect().adjusted(-6,-6,6,6)
         rect=super().boundingRect().adjusted(-6,-6,6,6)
         if self.label:rect=rect.united(self.label_rect())
         if self.note:rect=rect.united(self.note_rect())
+        self._bounds_cache=rect
         return rect
 
     def shape(self):
@@ -88,14 +144,19 @@ class Pipe(QGraphicsPathItem):
 
     def paint(self,painter,option,widget=None):
         path=self.path()
+        if len(getattr(self.board,'cards',{}))>=500 and painter.worldTransform().m11()<.15:
+            pen=QPen(self.color,1);pen.setCosmetic(True);painter.setPen(pen);painter.drawPath(path);return
+        if getattr(self.board,'hovered_connection',None) is not None and getattr(self.board,'hovered_connection',None)==self.data(0):
+            glow=QColor(self.color.lighter(160));glow.setAlpha(145);painter.setPen(QPen(glow,17,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin));painter.drawPath(path)
         painter.setPen(QPen(self.color.darker(260),11,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.darker(140),7,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.lighter(120),1)); painter.drawPath(path)
         length=path.length()
         if length < 1: return
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
-        for i in range(max(1,int(length/65))):
-            distance=(i*65+self.board.flow_phase)%length
+        step=max(65,length/256)
+        for i in range(max(1,int(length/step))):
+            distance=(i*step+self.board.flow_phase)%length
             t=path.percentAtLength(distance)
             point=path.pointAtPercent(t)
             before=path.pointAtPercent(path.percentAtLength(max(0,distance-1)))
@@ -107,6 +168,9 @@ class Pipe(QGraphicsPathItem):
 
         for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:
             if not content:continue
+            endpoint=path.pointAtPercent(1)
+            anchor=QPointF(max(rect.left(),min(rect.right(),endpoint.x())),max(rect.top(),min(rect.bottom(),endpoint.y())))
+            leader=QColor(self.color);leader.setAlpha(135);painter.setPen(QPen(leader,1,Qt.PenStyle.DotLine));painter.drawLine(anchor,endpoint)
             painter.setPen(QPen(self.color,1))
             painter.setBrush(QColor('#25232d'))
             painter.drawRoundedRect(rect,5,5)

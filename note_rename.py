@@ -1,9 +1,11 @@
 """Coordinate file renames with all live documents, boards and undo snapshots."""
 from pathlib import Path
 from PyQt6.QtGui import QTextCursor
+from PyQt6.QtWidgets import QApplication
+from PyQt6 import sip
 from card_visuals import META,details
 from portable_refs import strip_references
-from storage import rewrite_note_links,remap_board_paths
+from storage import rewrite_note_links,remap_board_paths,path_mapper
 
 def relocate(window,source,destination,extra_document=None):
     vault=window.vault
@@ -12,17 +14,24 @@ def relocate(window,source,destination,extra_document=None):
     if dest.exists():raise FileExistsError('Tên này đã tồn tại trong thư mục. Hãy chọn tên khác; ghi chú hiện có không bị ghi đè.')
     if not dest.parent.is_dir():raise ValueError('Thư mục đích không tồn tại')
     old_notes=vault.notes()
-    def mapped(name):
-        path=vault.root/name
-        return str((dest/path.relative_to(src)).relative_to(vault.root)) if path.is_relative_to(src) else name
+    mapped=path_mapper(str(src.relative_to(vault.root)),str(dest.relative_to(vault.root)))
+    from explorer_state import ExplorerState
+    sidebar=ExplorerState(window)
     documents=list(window.documents.values())
     if extra_document is not None and extra_document not in documents:documents.append(extra_document)
     previous=getattr(window,'_relocating',False);window._relocating=True
+    incremental=src.is_file() and src.suffix=='.md' and src.parent==dest.parent
+    updates=window.updatesEnabled();focus=QApplication.focusWidget()
+    if not incremental:window.setUpdatesEnabled(False)
+    # Rename/save refreshes are not page transitions.
+    desk=getattr(window,'desk',None)
+    if desk:desk.motion.animation.stop();desk.motion.clear_motion();desk._motion_depth+=1
     try:
         for doc in documents:
             if not doc._save_content():return False
         if not window.save_layout():return False
         # Vault.relocate validates revisions and rolls back a failed multi-file move.
+        window.board.history.commit()
         vault.relocate(source,destination)
         history=window.board.history;history.tim.stop();history.key=None
         for key,(states,index) in history.entries.items():
@@ -40,14 +49,18 @@ def relocate(window,source,destination,extra_document=None):
                 match=re.match(r'^# +[^\n]+\n(?:\n)?',body)
                 prefix=match[0] if match else '';body=body[len(prefix):]
                 doc.body_heading_prefix=prefix
+            from note_images import set_context
+            set_context(doc.input,vault.root,new_name);set_context(doc.preview,vault.root,new_name)
             doc.name=new_name;doc.revision=revision;doc.original_core=core;doc.metadata=''.join(m[0] for m in META.finditer(core))
             for field,value in ((doc.title_field,title),(doc.summary_field,summary)):
-                blocked=field.blockSignals(True);field.setText(value);field.blockSignals(blocked)
+                blocked=field.blockSignals(True)
+                if field.text()!=value:field.setText(value)
+                field.blockSignals(blocked)
             doc.card_title,doc.card_summary=title,summary
             if doc.input.toPlainText()!=body:
                 blocked=doc.input.blockSignals(True);doc.input.setPlainText(body);doc.input.blockSignals(blocked)
                 if states and states[min(state_index,len(states)-1)]==body:
-                    doc.input._states=states;doc.input._state_index=min(state_index,len(states)-1)
+                    doc.input._states=states;doc.input._state_index=min(state_index,len(states)-1);doc.input._views=[None]*len(states)
                 limit=doc.input.document().characterCount()-1;c=QTextCursor(doc.input.document())
                 c.setPosition(min(anchor,limit));c.setPosition(min(position,limit),QTextCursor.MoveMode.KeepAnchor);doc.input.setTextCursor(c)
             doc.saved_source=body
@@ -55,18 +68,22 @@ def relocate(window,source,destination,extra_document=None):
             doc.input.document().setModified(False);doc.autosave_timer.stop();doc.message.setText('Đã lưu')
             doc.heading_label.setText(title)
             if hasattr(doc,'path_label'):doc.path_label.setText('GHI CHÚ / '+new_name)
-            doc.setWindowTitle('Lược đồ · '+title+' — Vision law');doc.render()
+            doc.setWindowTitle('Lược đồ · '+title+' — Vision law');doc.queue_render()
         window.documents={doc.name:doc for doc in window.documents.values()}
         window.document_order=[mapped(name) for name in window.document_order]
         if window.current_document:window.current_document=mapped(window.current_document)
         expanded=window.vault_pref('expanded',[]);window.set_vault_pref('expanded',[mapped(name) for name in expanded])
         folder=window.vault_pref('new_folder','')
         if folder and folder!='@selected':window.set_vault_pref('new_folder',mapped(folder))
-        window.load(vault.root,preserve_documents=True,skip_save=True)
+        if incremental:refresh_renamed_note(window,mapped)
+        else:window.load(vault.root,preserve_documents=True,skip_save=True)
         for group in window.desk.groups:group.update_title()
-        for doc in window.documents.values():doc.refresh_relations()
+        if not incremental:
+            for doc in window.documents.values():doc.refresh_relations()
         from note_picker import NotePicker
         for picker in window.findChildren(NotePicker):picker.refresh_names(mapped)
+        from note_open_picker import NoteOpenPicker
+        for picker in window.findChildren(NoteOpenPicker):picker.refresh_names(mapped)
         switcher=window.page_switcher
         if switcher.popup:
             from PyQt6.QtGui import QIcon
@@ -75,4 +92,56 @@ def relocate(window,source,destination,extra_document=None):
                     switcher.list.item(i).setText(group.sub.windowTitle());switcher.list.item(i).setIcon(QIcon(group.grab()))
         window.statusBar().showMessage('Đã đổi tên và cập nhật tệp, tab, thẻ, bảng và các dẫn chiếu')
         return True
-    finally:window._relocating=previous
+    finally:
+        # Incremental renames do not call Window.load(), so they must resume
+        # history themselves after remapping its paths. Otherwise key=None
+        # disables every later commit/undo until the next vault reload.
+        history=window.board.history
+        if history.key is None and window.boards and window.active_board:history.activate()
+        window._relocating=previous
+        if desk:desk._motion_depth-=1
+        if focus is not None and not sip.isdeleted(focus) and focus.isVisible():focus.setFocus()
+        if not incremental:window.setUpdatesEnabled(updates)
+        sidebar.restore(mapped)
+
+
+def refresh_renamed_note(window,mapped):
+    """Remap existing widgets and caches; a rename is not a vault reload."""
+    from PyQt6.QtCore import Qt
+    from storage import fingerprint
+    board=window.board;board.cancel_connection();board.cancel_edge_click();board.quick_preview.hide();board.show_palette(None)
+    board.set_hover_connection(None)
+    if board.edge_editor:board.edge_editor.close()
+    for data in window.boards.data['boards']:remap_board_paths(data,mapped)
+    for identity,relative in window.boards._files.items():
+        window.boards._revisions[identity]=fingerprint((window.vault.root/relative).read_text(encoding='utf-8'))
+    window.boards._reference_signature=None
+    window.names[:]=[mapped(name) for name in window.names]
+    for attr in ('_note_details','_note_detail_stamps'):
+        setattr(window,attr,{mapped(name):value for name,value in getattr(window,attr,{}).items()})
+    index=getattr(window.vault,'reference_index',None)
+    if index:
+        index.paths={name:window.vault.root/name for name in window.names}
+        index.outgoing={mapped(name):{mapped(n) for n in values} for name,values in index.outgoing.items()}
+        index.incoming={mapped(name):{mapped(n) for n in values} for name,values in index.incoming.items()}
+        index.stamps={mapped(name):value for name,value in index.stamps.items()}
+    changed=[];items={}
+    for old,item in window.tree_items.items():
+        name=mapped(old)
+        if name!=old:
+            changed.append(name);item.setText(0,Path(name).stem);item.setData(0,Qt.ItemDataRole.UserRole,name);item.setToolTip(0,name)
+        items[name]=item
+    window.tree_items=items
+    board.cards={mapped(name):card for name,card in board.cards.items()}
+    for name,card in board.cards.items():
+        if card.name!=name:card.name=name;card.reload_text()
+    for pipe in board.edges:pipe.setData(0,tuple(mapped(name) for name in pipe.data(0)))
+    window.connections=[tuple(mapped(name) for name in pair) for pair in window.connections]
+    board._edge_map={tuple(pipe.data(0)):pipe for pipe in board.edges};board._edge_topology=None
+    board.redraw_edges()
+    for doc in window.documents.values():
+        for row in doc.relationship_cards:
+            record=row.reference_record;record['other']=mapped(record['other']);record['pair']=tuple(mapped(n) for n in record['pair'])
+        for name in changed:doc.refresh_reference_details(name)
+    # Keep rows in place while editing a title; explicit sorting/reload can
+    # reorder later without moving the explorer underneath the reader.

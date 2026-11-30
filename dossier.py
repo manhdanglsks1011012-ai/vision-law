@@ -6,7 +6,7 @@ from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
  QLineEdit,QListWidget,QScrollArea,QSplitter,QFrame,QInputDialog,QMessageBox,QMenu,QSizePolicy)
 from app import Editor
 from card_visuals import details
-from relation_types import ensure_categories,merged_relations
+from relation_types import ensure_categories,merged_relations,ordered_categories,NEUTRAL_COLOR
 
 
 def related(window,note,side,all_boards=False):
@@ -23,6 +23,7 @@ def related(window,note,side,all_boards=False):
 
 
 def legacy_related(window,note,side):
+    if hasattr(window.vault,'reference_index'):return window.vault.reference_index.related(note,side)
     result=[]
     for source in ([note] if side=='out' else window.names):
         try:
@@ -140,6 +141,9 @@ class Dossier(Editor):
         self.title_field.setToolTip('Tiêu đề ghi chú')
         self.summary_field.setObjectName('inlineNoteSummary')
         self.summary_field.setPlaceholderText('Thêm một câu mô tả ngắn…')
+        for field in (self.title_field,self.summary_field):
+            field.setTextMargins(24,0,24,0);field.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter);field.setCursorPosition(0)
+            field.editingFinished.connect(lambda field=field:field.setCursorPosition(0) if not field.hasFocus() else None)
         import re
         first=re.match(r'^# +([^\n]+)\n(?:\n)?',self.input.toPlainText())
         self.body_heading_prefix=''
@@ -147,12 +151,16 @@ class Dossier(Editor):
             self.body_heading_prefix=first[0]
             body=self.input.toPlainText()[first.end():]
             self.input.blockSignals(True);self.input.setPlainText(body);self.input.blockSignals(False)
-            self.saved_source=body
+            self.saved_source=self.saved_source[first.end():]
         self.title_field.show();self.summary_field.show();self.panes.show()
         center_layout.addWidget(self.title_field)
         center_layout.addWidget(self.summary_field)
+        divider_row=QHBoxLayout();divider_row.setContentsMargins(24,4,24,4)
+        self.header_divider=QFrame();self.header_divider.setObjectName('noteHeaderDivider');self.header_divider.setFixedHeight(1)
+        self.header_divider.setStyleSheet('QFrame#noteHeaderDivider { background:#a88bfa; border:none; }')
+        divider_row.addWidget(self.header_divider);center_layout.addLayout(divider_row)
         self.input.setObjectName('noteBody');self.preview.setObjectName('noteBody')
-        self.input.setStyleSheet('border: none; background: transparent; padding: 12px 0; font-size: '+str(window.prefs.get('editor_size',15))+'px;')
+        self.input.setStyleSheet('QTextEdit#noteBody, QTextBrowser#noteBody { border: none; background: transparent; padding: 12px 0; font-size: '+str(window.prefs.get('editor_size',15))+'px; }')
         self.preview.setStyleSheet(self.input.styleSheet())
         center_layout.addWidget(self.panes,1)
         self.message.setText('Đã lưu');self.message.setObjectName('saveState');self.message.show()
@@ -207,13 +215,19 @@ class Dossier(Editor):
         menu.addAction('Chọn tài liệu đang mở…',self.stack_menu)
         menu.exec(self.cursor().pos())
 
+    def focus_content(self):
+        if not hasattr(self,'note_focus'):
+            from note_focus import NoteFocus
+            self.note_focus=NoteFocus(self)
+        self.note_focus.restore()
+
     def set_content_only(self,enabled):
         for side in self.panels:self.panels[side][0].setVisible(not enabled)
         for widget in self.dossier_chrome:
             if widget is not self.search_relations:widget.setVisible(not enabled)
         if enabled:self.search_relations.hide()
         self.title_field.show();self.summary_field.show();self.panes.show()
-        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.focus_content()
 
     def changed(self):
         dirty=self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary
@@ -235,11 +249,13 @@ class Dossier(Editor):
             return
         self.previous_source=text
 
-    def save(self):
-        result=super().save()
+    def save(self,automatic=False):
+        previous_details=(self.card_title,self.card_summary);previous_name=self.name
+        result=super().save(automatic=automatic)
         if result:
             self.previous_source=self.input.toPlainText()
-            if hasattr(self,'panels'):self.refresh_all()
+            if hasattr(self,'panels') and self.name==previous_name and previous_details!=(self.card_title,self.card_summary):
+                for document in self.window.documents.values():document.refresh_reference_details(self.name)
             self.message.setText('Đã lưu')
         return result
 
@@ -272,7 +288,7 @@ class Dossier(Editor):
         if ok and name.strip():
             if any(c['name'].casefold()==name.strip().casefold() for c in self.config(side)):
                 QMessageBox.information(self,'Danh mục đã có','Tên danh mục này đã tồn tại.');return
-            self.config(side).append({'id':uuid.uuid4().hex,'name':name.strip(),'color':'#ad8aff'})
+            self.config(side).append({'id':uuid.uuid4().hex,'name':name.strip(),'color':NEUTRAL_COLOR})
             self.save_groups();self.refresh_all()
 
     def group_menu(self,side,group):
@@ -293,7 +309,7 @@ class Dossier(Editor):
         def color():
             from PyQt6.QtWidgets import QColorDialog
             from PyQt6.QtGui import QColor
-            value=QColorDialog.getColor(QColor(group.get('color','#ad8aff')),self)
+            value=QColorDialog.getColor(QColor(group.get('color',NEUTRAL_COLOR)),self)
             if value.isValid():group['color']=value.name();self.save_groups();self.refresh_all()
         menu.addAction('Đổi tên',rename);menu.addAction('Màu danh mục',color)
         menu.addAction('Đưa lên',lambda:move(-1));menu.addAction('Đưa xuống',lambda:move(1))
@@ -346,19 +362,38 @@ class Dossier(Editor):
         bullet=QLabel('·');bullet.setObjectName('muted');layout.addWidget(bullet)
         link=QLabel();link.setObjectName('referenceLink');link.setWordWrap(True)
         from html import escape
-        link.setText('<a href="note" style="text-decoration:none;color:#bfa8e9;">'+escape(title)+'</a>')
-        link.linkActivated.connect(lambda _:self.window.edit(other))
+        from markdown_links import ACCENT
+        link.setText('<a href="note" style="text-decoration:none;color:'+ACCENT+';">'+escape(title)+'</a>')
+        link.linkActivated.connect(lambda _:self.window.edit(record['other']))
         tooltip=title+'\n'+other
         if record['label']:tooltip+='\n'+record['label']
         if summary:tooltip+='\n'+summary
         tooltip+='\nBảng: '+record['board']
         link.setToolTip(tooltip);row.setToolTip(tooltip);layout.addWidget(link,1)
+        row.reference_record=record;row.reference_link=link
         def menu_at(pos):self.relation_menu(record,side)
         for widget in (link,row):
             widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             widget.customContextMenuRequested.connect(menu_at)
         self.relationship_cards.append(row)
         return row
+
+    def refresh_reference_details(self,name):
+        # Metadata changes do not change groups; preserve widgets, scroll and focus.
+        from html import escape
+        from markdown_links import ACCENT
+        title,summary=details(self.window.vault.read(name)[0],name)
+        for row in self.relationship_cards:
+            record=row.reference_record
+            if record['other']!=name:continue
+            link=row.reference_link
+            text='<a href="note" style="text-decoration:none;color:'+ACCENT+';">'+escape(title)+'</a>'
+            if link.text()!=text:link.setText(text)
+            tooltip=title+'\n'+name
+            if record['label']:tooltip+='\n'+record['label']
+            if summary:tooltip+='\n'+summary
+            tooltip+='\nBảng: '+record['board']
+            link.setToolTip(tooltip);row.setToolTip(tooltip)
 
     def relation_menu(self,record,side):
         menu=QMenu(self)
@@ -450,10 +485,16 @@ class Dossier(Editor):
                     ensure_categories(board)
                     for category in board['relation_categories']:
                         if category['name'] not in seen:groups.append(category);seen.add(category['name'])
-            self.build_group(layout,side,{'id':'general','name':'Chưa phân loại','color':'#a29aa9'},[r for r in records if not r['categories']],editable=not all_boards)
+            groups=ordered_categories(groups)
             for group in groups:
+                if group['name'].strip().casefold()=='đi tiếp':
+                    selected=[r for r in records if (group['name'] in r['category_names'] if all_boards else group['id'] in r['categories'])]
+                    self.build_group(layout,side,group,selected,editable=not all_boards)
+            for group in groups:
+                if group['name'].strip().casefold()=='đi tiếp':continue
                 selected=[r for r in records if (group['name'] in r['category_names'] if all_boards else group['id'] in r['categories'])]
                 self.build_group(layout,side,group,selected,editable=not all_boards)
+            self.build_group(layout,side,{'id':'general','name':'Chưa phân loại','color':NEUTRAL_COLOR},[r for r in records if not r['categories']],editable=not all_boards)
             if not all_boards:
                 button=QPushButton('＋ Thêm danh mục');button.clicked.connect(lambda checked=False,s=side:self.add_group(s));layout.addWidget(button)
             layout.addStretch()
@@ -468,7 +509,7 @@ class Dossier(Editor):
         row=QHBoxLayout();toggle=QPushButton(('▸ ' if collapsed else '▾ ')+group['name'])
         toggle.setMinimumWidth(0);toggle.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         toggle.setToolTip(group['name'])
-        toggle.setStyleSheet('text-align:left; font-weight:600; color:'+group.get('color','#ad8aff')+';')
+        toggle.setStyleSheet('text-align:left; font-weight:600; color:'+group.get('color',NEUTRAL_COLOR)+';')
         def collapse():
             if collapsed:
                 self.collapsed_groups.discard(key);self.expanded_groups.add(key)

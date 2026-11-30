@@ -14,3 +14,5 @@ preview*.png
 *.pem
 *.key
 .test-profile/
+
+benchmarks/results*.jsonl

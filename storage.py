@@ -68,6 +68,7 @@ class Vault:
             backup = self.root / '.vision-law' / 'backups' / relative
             atomic_write(backup, current)
             atomic_write(self.path(relative), text)
+        if hasattr(self,'reference_index'):self.reference_index.update(relative,text)
         return fingerprint(text)
 
     def folders(self):
@@ -130,12 +131,16 @@ class Vault:
     def resolve(self, target, source, notes):
         target = target.removesuffix('.md')
         import posixpath
-        candidates = [posixpath.normpath(target + '.md'), posixpath.normpath(str(Path(source).parent / (target + '.md')))]
+        if getattr(self,'_resolver_notes',None) is not notes or getattr(self,'_resolver_size',None)!=len(notes):
+            self._resolver_notes=notes;self._resolver_size=len(notes);self._resolver_set=set(notes);self._resolver_stems={}
+            for name in notes:
+                stem=Path(name).stem
+                if stem in self._resolver_stems:self._resolver_stems[stem]=None
+                else:self._resolver_stems[stem]=name
+        candidates=[posixpath.normpath(target+'.md'),posixpath.normpath(str(Path(source).parent/(target+'.md')))]
         for candidate in candidates:
-            if candidate in notes:
-                return candidate
-        matches = [n for n in notes if Path(n).stem == target]
-        return matches[0] if len(matches) == 1 else None
+            if candidate in self._resolver_set:return candidate
+        return self._resolver_stems.get(target)
 
     def connect(self, source, target):
         text, rev = self.read(source)
@@ -157,9 +162,7 @@ class Vault:
         if dest.is_relative_to(source):
             raise ValueError('Không thể đặt thư mục vào bên trong chính nó')
         notes = self.notes()
-        def mapped(name):
-            path = self.root / name
-            return str((dest / path.relative_to(source)).relative_to(self.root)) if path.is_relative_to(source) else name
+        mapped=path_mapper(str(source.relative_to(self.root)),str(dest.relative_to(self.root)))
         originals = {n: self.read(n) for n in notes}
         changes = {}
         for name, (text, revision) in originals.items():
@@ -218,7 +221,27 @@ class Vault:
             dest.rename(source)
             raise
 
+def path_mapper(source,destination):
+    """Map validated vault-relative paths once, without filesystem path work.
+
+    Rename walks live boards, editor history and up to 100 board snapshots.
+    The same names recur thousands of times; cache each distinct string.
+    """
+    from functools import lru_cache
+    prefix=source+'/'
+    @lru_cache(maxsize=None)
+    def mapped(name):
+        if name==source:return destination
+        if name.startswith(prefix):return destination+name[len(source):]
+        return name
+    return mapped
+
 def remap_board_paths(board,mapped):
+    for link in board.get('branch_links',[]):
+        for field in ('source','target'):
+            endpoint=link[field]
+            if endpoint['kind']=='note':endpoint['note']=mapped(endpoint['note'])
+            elif endpoint['kind']=='edge':endpoint['edge']=[mapped(name) for name in endpoint['edge']]
     board['positions'] = {mapped(n): position for n,position in board['positions'].items()}
     board['edges'] = [[mapped(a),mapped(b)] for a,b in board['edges']]
     board['dossiers'] = {mapped(n):{side:[{**g,'members':[mapped(member) for member in g.get('members',[])]} for g in groups] for side,groups in config.items()} for n,config in board.get('dossiers',{}).items()}
@@ -266,5 +289,7 @@ def rewrite_note_links(vault,text,source,notes,mapped):
             if piece.startswith('`'):continue
             piece=re.sub(r'\[\[([^\]]+)\]\]',wiki,piece)
             pieces[i]=re.sub(r'\[([^\]\n]*)\]\((<[^>]+>|[^)\s]+)(\s+"[^"\n]*")?\)',markdown,piece)
+            from note_images import rewrite_image_sources
+            pieces[i]=rewrite_image_sources(vault,pieces[i],source,mapped)
         result.append(''.join(pieces))
     return '\n'.join(result)

@@ -1,5 +1,5 @@
 import tempfile,unittest
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QSettings,QCoreApplication,QEvent
 from PyQt6.QtWidgets import QApplication,QLabel
 from app import Window
 from storage import Vault
@@ -12,6 +12,11 @@ class SemanticRelationTests(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.tmp.cleanup)
         QSettings.setDefaultFormat(QSettings.Format.IniFormat);QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,cls.tmp.name)
         cls.app=QApplication.instance() or QApplication([])
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.processEvents()
+        for widget in cls.app.topLevelWidgets():widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
     def test_merge_category_shared_directions_minimal_titles_and_rename(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('A');b=v.create('B');c=v.create('C')
@@ -42,4 +47,4 @@ class SemanticRelationTests(unittest.TestCase):
         ensure_categories(board)
         self.assertEqual(board['edge_categories']['A.md\nB.md'],['old'])
         self.assertIn('Căn cứ',[c['name'] for c in board['relation_categories']])
-        ensure_categories(board);self.assertEqual(len(board['relation_categories']),5)
+        ensure_categories(board);self.assertEqual(len(board['relation_categories']),7)

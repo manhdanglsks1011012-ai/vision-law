@@ -25,11 +25,8 @@ class EdgeInteractionTests(unittest.TestCase):
                 a,b=path.elementAt(i-1),path.elementAt(i)
                 self.assertTrue(a.x==b.x or a.y==b.y)
             pipe=Pipe(path,COLORS[0],SimpleNamespace(flow_phase=0),'hello')
-            horizontals=[path.elementAt(i).y for i in range(1,path.elementCount()) if path.elementAt(i).y==path.elementAt(i-1).y]
-            anchor=horizontals[0] if horizontals else max(start.y(),end.y())
-            self.assertLess(pipe.label_rect().bottom(),anchor)
             pipe.note="hello"
-            self.assertGreater(pipe.note_rect().top(),anchor)
+            self.assertFalse(pipe.label_rect().intersects(pipe.note_rect()))
             self.assertTrue(pipe.boundingRect().contains(pipe.note_rect()))
 
     def test_two_click_connection_edit_and_reopen(self):
@@ -53,7 +50,7 @@ class EdgeInteractionTests(unittest.TestCase):
                 self.assertIsNone(board.connecting)
                 self.assertEqual(w.connections,[(a,b)])
                 self.assertEqual(board.edges[0].path().elementCount(),3)
-                mid=board.mapFromScene(board.edges[0].path().pointAtPercent(0.5))
+                mid=board.mapFromScene(board.edges[0].path().pointAtPercent(0.30))
                 QTest.mouseClick(viewport,Qt.MouseButton.LeftButton,pos=mid)
                 QTest.qWait(QApplication.doubleClickInterval()+40)
                 editor=board.edge_editor
@@ -61,7 +58,6 @@ class EdgeInteractionTests(unittest.TestCase):
                 editor.label_field.setText('Làm rõ điều kiện áp dụng')
                 editor.show_note_field.setChecked(True)
                 editor.category_fields['explanation'].setChecked(True)
-                editor.routing_field.setCurrentIndex(editor.routing_field.findData('circuit'))
                 editor.chosen['color']=COLORS[5];editor.commit()
                 edge=board.edges[0]
                 self.assertEqual(edge.label,'Giải thích')

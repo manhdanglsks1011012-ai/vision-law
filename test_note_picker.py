@@ -24,3 +24,36 @@ class NotePickerTests(unittest.TestCase):
                 picker.folder.setCurrentIndex(0);self.assertFalse(picker.rows[other].isHidden());picker.select_visible();self.assertEqual(picker.selected_names(),[other])
                 picker.search.clear();picker.recursive.setChecked(False);picker.folder.setCurrentIndex(picker.folder.findData(''));picker.select_visible();self.assertEqual(picker.selected_names(),[root])
             finally:picker.close();w.close()
+
+    def test_long_paths_fit_and_bulk_checks_allow_exclusions(self):
+        from PyQt6.QtCore import Qt
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Vault(directory)
+            folder = ('Chương I. ' + 'THI HÀNH ÁN DÂN SỰ ' * 6).strip()
+            vault.create_folder(folder)
+            names = [vault.create(f'Điều {number}', folder) for number in range(1, 5)]
+            window = QWidget()
+            window.vault = vault
+            window.names = vault.notes()
+            window.documents = {}
+            window.board = SimpleNamespace(cards={})
+            picker = NotePicker(window)
+            try:
+                picker.show()
+                self.app.processEvents()
+                self.assertLessEqual(picker.minimumSizeHint().width(), 900)
+                self.assertLessEqual(picker.width(), picker.screen().availableGeometry().width())
+                picker.folder.setCurrentIndex(picker.folder.findData(folder))
+                picker.select_visible()
+                picker.rows[names[1]].setCheckState(0, Qt.CheckState.Unchecked)
+                self.assertEqual(set(picker.selected_names()), set(names) - {names[1]})
+                picker.clear_checks()
+                picker.rows[names[0]].setSelected(True)
+                picker.rows[names[2]].setSelected(True)
+                picker.check_highlighted()
+                self.assertEqual(set(picker.selected_names()), {names[0], names[2]})
+                picker.search.setText('Điều 4')
+                self.assertEqual(picker.selected_names(), [])
+            finally:
+                picker.close()
+                window.close()

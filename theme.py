@@ -10,8 +10,8 @@ QTabWidget#noteTabs::pane { border: none; }
 QTabWidget#noteTabs QTabBar::tab { padding: 6px 12px; min-width: 80px; max-width: 210px; border-top: 2px solid transparent; border-right: 1px solid #303030; }
 QTabWidget#noteTabs QTabBar::tab:selected { background: #252329; border-top-color: #a88bfa; }
 QWidget#writingPage { background: #1e1e1e; }
-QLineEdit#inlineNoteTitle { background: transparent; border: none; border-radius: 0; padding: 0 0 5px 0; font-size: 27px; font-weight: 700; color: #ece8f1; }
-QLineEdit#inlineNoteSummary { background: transparent; border: none; border-radius: 0; padding: 0 0 8px 0; font-size: 14px; color: #9f99a9; }
+QTextEdit#inlineNoteTitle { background: transparent; border: none; border-radius: 0; padding: 0 0 5px 0; font-size: 27px; font-weight: 700; color: #ece8f1; }
+QTextEdit#inlineNoteSummary { background: transparent; border: none; border-radius: 0; padding: 0 0 8px 0; font-size: 14px; color: #9f99a9; }
 QLabel#saveState { color: #827b8b; font-size: 11px; background: transparent; }
 QScrollArea#relationsPanel { border: none; background: #202024; }
 QFrame#windowPicker { background: #27232f; border: 2px solid #a88bfa; border-radius: 10px; }
@@ -69,7 +69,10 @@ QToolTip { background: #303030; color: #eeeeee; border: 1px solid #555555; paddi
 
 def apply_theme(app):
     app.setStyle('Fusion')
+    from markdown_links import ACCENT
     palette=app.palette()
+    palette.setColor(QPalette.ColorRole.Link,QColor(ACCENT))
+    palette.setColor(QPalette.ColorRole.LinkVisited,QColor(ACCENT))
     palette.setColor(QPalette.ColorRole.Highlight,QColor('#70558f'))
     palette.setColor(QPalette.ColorRole.HighlightedText,QColor('#f5efff'))
     palette.setColor(QPalette.ColorRole.Window,QColor('#232127'))

@@ -3,7 +3,8 @@ set -eu
 task_source=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 task_base=${XDG_DATA_HOME:-"$HOME/.local/share"}/vision-law
 task_apps=${XDG_DATA_HOME:-"$HOME/.local/share"}/applications
-task_version=1.0.0
+task_version=$("$task_source/app/vision-law" --version | sed -n 's/^Vision law //p')
+case "$task_version" in ""|*[!0-9A-Za-z.+~-]*) echo "Invalid application version" >&2; exit 1;; esac
 mkdir -p "$task_base/releases" "$task_apps"
 task_incoming=$(mktemp -d "$task_base/releases/.incoming.XXXXXX")
 trap 'test ! -d "$task_incoming" || rm -rf -- "$task_incoming"' EXIT HUP INT TERM

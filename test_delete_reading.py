@@ -8,7 +8,11 @@ from storage import Vault
 from trash import move,restore,entries
 from reading_view import render_markdown
 
+from test_system_trash import TrashSandbox
+
 class TrashReadingTests(unittest.TestCase):
+    def setUp(self):self.sandbox=TrashSandbox();self.sandbox.__enter__()
+    def tearDown(self):self.sandbox.__exit__()
     @classmethod
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.tmp.cleanup)

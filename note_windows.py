@@ -1,15 +1,17 @@
 """Internal document windows with movable tabs and content-only split panes."""
 from pathlib import Path
+from sheet_motion import SheetMotion,smooth_sheet
 from PyQt6.QtCore import Qt,QMimeData,QPoint,QEvent
 from PyQt6.QtGui import QDrag,QColor,QCursor
 from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QPushButton,QTabWidget,QTabBar,
- QSplitter,QMdiArea,QMdiSubWindow,QMenu,QApplication,QInputDialog,QLabel,QSizeGrip)
+ QSplitter,QMdiArea,QMdiSubWindow,QMenu,QApplication,QLabel,QSizeGrip)
 
 class NoteTabBar(QTabBar):
     def __init__(self,tabs,manager):
         super().__init__(tabs);self.tabs=tabs;self.manager=manager;self.start=None;self.window_anchor=None
         self.plus=QPushButton('＋',self);self.plus.setFixedSize(25,26);self.plus.setStyleSheet('padding:0;border:none;font-size:19px;');self.plus.setToolTip('Mở thêm ghi chú');self.plus.clicked.connect(lambda:self.tabs.group.open_note())
         self.setMovable(True);self.setExpanding(False);self.setAcceptDrops(True)
+        self.setElideMode(Qt.TextElideMode.ElideRight)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
     def resizeEvent(self,event):
@@ -85,7 +87,7 @@ class NoteGroup(QWidget):
         corner=QWidget();tools=QHBoxLayout(corner);tools.setContentsMargins(0,0,3,0);tools.setSpacing(0)
         self.split_button=QPushButton('◫');self.split_button.setFixedSize(26,28);self.split_button.setToolTip('Chia đôi nội dung')
         self.split_button.clicked.connect(self.toggle_split);tools.addWidget(self.split_button)
-        for text,tip,callback in [('−','Thu nhỏ',lambda:self.sub.showMinimized()),('□','Phóng to / Khôi phục',lambda:self.sub.showNormal() if self.sub.isMaximized() else self.sub.showMaximized()),('×','Đóng cửa sổ ghi chú',lambda:self.sub.close())]:
+        for text,tip,callback in [('−','Thu nhỏ',lambda:self.manager.minimize(self)),('□','Phóng to / Khôi phục',lambda:self.sub.showNormal() if self.sub.isMaximized() else self.sub.showMaximized()),('×','Đóng cửa sổ ghi chú',lambda:self.sub.close())]:
             button=QPushButton(text);button.setFixedSize(28,28);button.setToolTip(tip);button.clicked.connect(callback);tools.addWidget(button)
         for button in corner.findChildren(QPushButton):button.setStyleSheet('padding:0; font-size:17px; border:none;')
         self.left.setCornerWidget(corner,Qt.Corner.TopRightCorner)
@@ -98,7 +100,7 @@ class NoteGroup(QWidget):
         menu=QMenu(self)
         menu.addAction('Về bảng · Tab + Space',self.manager.window.show_board_page)
         menu.addAction('Chia đôi / Gộp nội dung',self.toggle_split)
-        menu.addAction('Thu gọn cửa sổ',self.sub.showMinimized)
+        menu.addAction('Thu gọn cửa sổ',lambda:self.manager.minimize(self))
         menu.addAction('Phóng lớn / Khôi phục',lambda:self.sub.showNormal() if self.sub.isMaximized() else self.sub.showMaximized())
         menu.addAction('Đóng cửa sổ',self.sub.close)
         menu.exec(self.cursor().pos())
@@ -114,7 +116,7 @@ class NoteGroup(QWidget):
         if document:
             self.active_tabs=tabs
             self.manager.window.current_document=document.name
-            document.setFocus(Qt.FocusReason.OtherFocusReason)
+            document.focus_content()
             self.update_title()
     def update_title(self):
         names=[d.card_title for d in self.documents()]
@@ -129,9 +131,16 @@ class NoteGroup(QWidget):
                 tabs.tabBar().setTabButton(index,QTabBar.ButtonPosition.RightSide,button)
     def documents(self):return [tabs.widget(i) for tabs in (self.left,self.right) for i in range(tabs.count())]
     def open_note(self):
-        names=self.manager.window.names
-        name,ok=QInputDialog.getItem(self,'Mở ghi chú','Ghi chú:',names,0,False)
-        if ok:self.manager.window.edit(name)
+        from note_open_picker import NoteOpenPicker
+        picker=NoteOpenPicker(self.manager.window)
+        try:
+            if picker.exec()==picker.DialogCode.Accepted:
+                name=picker.selected_name()
+                if name:
+                    # Open into the window whose + was pressed.
+                    self.manager.current=self
+                    self.manager.window.edit(name)
+        finally:picker.deleteLater()
     def toggle_split(self):
         if self.split_mode:
             for i in range(self.right.count()-1,-1,-1):self.manager.move_document(self.right.widget(i),self.left,cleanup=False)
@@ -172,6 +181,7 @@ class NoteSubWindow(QMdiSubWindow):
 class DocumentDesk:
     def __init__(self,window):
         self.window=window;self.groups=[];self.mru=[None];self.current=None
+        self._motion_depth=0;self.motion=SheetMotion(window)
         self.area=QMdiArea(window);self.area.setBackground(QColor('#19181e'))
         self.area.setStyleSheet('QMdiArea { border: 1px solid #39333f; }')
         self.area.subWindowActivated.connect(self.activated)
@@ -190,10 +200,11 @@ class DocumentDesk:
         self.touch(group)
         document=(group.active_tabs.currentWidget() if group.active_tabs else None) or group.left.currentWidget() or group.right.currentWidget()
         if document:self.window.current_document=document.name
-        group.setFocus(Qt.FocusReason.OtherFocusReason)
+        if document:document.focus_content()
     def touch(self,group):
         if group in self.mru:self.mru.remove(group)
         self.mru.insert(0,group)
+        self.window.board.open_notes_button.refresh()
     def new_group(self):
         group=NoteGroup(self);sub=NoteSubWindow(self);group.sub=sub;sub.setWidget(group)
         self.area.addSubWindow(sub);self.groups.append(group)
@@ -205,6 +216,7 @@ class DocumentDesk:
             for tabs in (group.left,group.right):
                 if tabs.indexOf(document)>=0:return group,tabs
         return None,None
+    @smooth_sheet
     def open(self,document,new_window=False):
         self.resize();self.area.show();self.area.raise_()
         group,tabs=self.locate(document)
@@ -215,7 +227,13 @@ class DocumentDesk:
         tabs.setCurrentWidget(document);document.show();document.set_content_only(group.split_mode)
         self.area.setActiveSubWindow(group.sub);group.sub.showNormal() if group.sub.isMinimized() else None
         group.sub.raise_();self.current=group;self.touch(group)
-        self.window.current_document=document.name;document.setFocus(Qt.FocusReason.OtherFocusReason);group.update_title()
+        self.window.current_document=document.name;document.focus_content();group.update_title()
+    @smooth_sheet
+    def minimize(self,group):
+        group.sub.showMinimized()
+        self.board()
+
+    @smooth_sheet
     def board(self):
         self.area.hide();self.current=None;self.window.current_document=None
         self.touch(None);self.window.board.setFocus()
@@ -227,7 +245,7 @@ class DocumentDesk:
         if source:source.removeTab(source.indexOf(document))
         target.addTab(document,Path(document.name).stem);target.setCurrentWidget(document)
         document.show();document.set_content_only(target.group.split_mode)
-        document.setFocus(Qt.FocusReason.OtherFocusReason)
+        document.focus_content()
         if group:
             if cleanup:self.cleanup(group)
             else:group.update_title()
@@ -239,6 +257,8 @@ class DocumentDesk:
             group.sub.hide();self.area.removeSubWindow(group.sub);group.sub.deleteLater()
             if self.current is group:self.current=None
         else:group.refresh_mode();group.update_title()
+        self.window.board.open_notes_button.refresh()
+    @smooth_sheet
     def document_closed(self,name):
         document=self.window.documents.pop(name,None)
         if name in self.window.document_order:self.window.document_order.remove(name)

@@ -23,10 +23,10 @@ class PageSwitchTests(unittest.TestCase):
                 self.assertFalse(first.isWindow());self.assertIs(QWidget.window(first),w)
                 group=w.desk.groups[0]
                 self.assertEqual(group.left.count(),2)
-                self.assertIsNot(QApplication.focusWidget(),second.input)
+                self.assertIs(QApplication.focusWidget(),second.input)
                 original=second.input.toPlainText()
                 QTest.keyClick(QApplication.focusWidget(),Qt.Key.Key_Tab)
-                self.assertEqual(second.input.toPlainText(),original)
+                self.assertEqual(second.input.toPlainText(),'    '+original)
                 second.input.setPlainText('Bản nháp')
                 group.toggle_split();self.app.processEvents()
                 self.assertTrue(group.split_mode);self.assertEqual(group.right.count(),1)
@@ -56,7 +56,7 @@ class PageSwitchTests(unittest.TestCase):
                 self.assertIsNone(w.page_switcher.popup)
                 self.assertEqual(w.current_document,b)  # MRU window, not creation order
                 self.assertEqual(second.input.toPlainText(),'Bản nháp')
-                self.assertIsNot(QApplication.focusWidget(),second.input)
+                self.assertIs(QApplication.focusWidget(),second.input)
                 # Explicitly editing permits a normal Tab indentation.
                 second.input.setFocus();QTest.keyClick(second.input,Qt.Key.Key_Tab)
                 self.assertEqual(second.input.toPlainText(),'    Bản nháp')
@@ -67,6 +67,19 @@ class PageSwitchTests(unittest.TestCase):
                 self.assertEqual(len(w.desk.groups),1)
                 self.assertTrue(second.save());second.close();first.close()
                 self.assertFalse(w.documents);self.assertFalse(w.desk.area.isVisible())
+            finally:
+                with patch('app.QMessageBox.question',return_value=QMessageBox.StandardButton.Discard):w.close()
+
+    def test_tab_change_accepts_typing_immediately_at_previous_cursor(self):
+        with tempfile.TemporaryDirectory() as root:
+            v=Vault(root);a=v.create('A');b=v.create('B');w=Window(root);w.show();w.edit(a);first=w.documents[a]
+            try:
+                first.input.setPlainText('abcd');cursor=first.input.textCursor();cursor.setPosition(2);first.input.setTextCursor(cursor)
+                w.edit(b);self.app.processEvents();group,tabs=w.desk.locate(first)
+                tabs.setCurrentWidget(first);self.app.processEvents()
+                self.assertIs(QApplication.focusWidget(),first.input)
+                QTest.keyClicks(QApplication.focusWidget(),'X')
+                self.assertEqual(first.input.toPlainText(),'abXcd')
             finally:
                 with patch('app.QMessageBox.question',return_value=QMessageBox.StandardButton.Discard):w.close()
 

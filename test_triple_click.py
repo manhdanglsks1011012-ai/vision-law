@@ -21,7 +21,7 @@ class TripleClickTests(unittest.TestCase):
             originals={n:v.path(n).read_bytes() for n in v.notes()}
             try:
                 w.prefs.set('triple_click_unlink',True);w.add_connection(a,b);w.fit();self.app.processEvents()
-                board=w.board;point=board.mapFromScene(board.edges[0].path().pointAtPercent(0.5))
+                board=w.board;point=board.mapFromScene(board.edges[0].label_rect().center())
                 QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=point)
                 QTest.mouseDClick(board.viewport(),Qt.MouseButton.LeftButton,pos=point)
                 QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=point)
@@ -34,7 +34,7 @@ class TripleClickTests(unittest.TestCase):
                 self.assertFalse(w.prefs.get('triple_click_unlink',True))
                 w.add_connection(a,b)
                 self.app.processEvents()
-                point=board.mapFromScene(board.edges[0].path().pointAtPercent(0.5))
+                point=board.mapFromScene(board.edges[0].label_rect().center())
                 for _ in range(3):QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=point)
                 self.assertEqual(w.connections,[(a,b)])
                 for _ in range(100):
@@ -50,3 +50,38 @@ class TripleClickTests(unittest.TestCase):
             store.save();migrated=Boards(v);styles=migrated.get(migrated.data['active'])['styles']
             self.assertEqual(styles[a]['color'],COLORS[0]);self.assertEqual(COLORS[0],'#f06464')
             self.assertEqual(styles[b]['color'],COLORS[9]);self.assertEqual(COLORS[9],'#9ba0a8')
+
+    def test_blank_creation_requires_three_clicks_and_port_has_no_menu(self):
+        from unittest.mock import patch
+        from PyQt6.QtCore import QPoint
+        from app import Card
+        with tempfile.TemporaryDirectory() as directory:
+            vault = Vault(directory)
+            a = vault.create('A')
+            b = vault.create('B')
+            window = Window(directory)
+            window.show()
+            try:
+                window.add_connection(a, b, 'right', 'left')
+                window.fit()
+                self.app.processEvents()
+                board = window.board
+                blank = next(
+                    QPoint(x, y)
+                    for x in range(20, board.viewport().width(), 30)
+                    for y in range(20, board.viewport().height(), 30)
+                    if board.itemAt(QPoint(x, y)) is None and board.port_at(QPoint(x, y)) is None
+                )
+                with patch.object(window, 'create_at') as create:
+                    QTest.mouseClick(board.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+                    QTest.mouseDClick(board.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+                    create.assert_not_called()
+                    QTest.mouseClick(board.viewport(), Qt.MouseButton.LeftButton, pos=blank)
+                    create.assert_called_once()
+                port = board.mapFromScene(board.cards[a].mapToScene(Card.PORTS['right']))
+                QTest.mouseClick(board.viewport(), Qt.MouseButton.LeftButton, pos=port)
+                self.assertEqual(board.connecting, a)
+                self.assertFalse(hasattr(board, 'port_menu') and board.port_menu.isVisible())
+                board.cancel_connection()
+            finally:
+                window.close()

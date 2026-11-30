@@ -41,6 +41,7 @@ class ReleaseSafetyTests(unittest.TestCase):
     def test_recovery_restores_draft_without_overwrite(self):
         with tempfile.TemporaryDirectory() as d,tempfile.TemporaryDirectory() as state:
             v=Vault(d);a=v.create('A');w=Window(d);w.show();w.edit(a);doc=w.documents[a]
+            w.prefs.set('autosave',False)  # This test exercises an explicitly unsaved/discarded draft.
             original=v.read(a)[0];doc.input.setPlainText('Bản nháp cần khôi phục')
             try:
                 from runtime import save_recovery,offer_recovery

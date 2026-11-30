@@ -50,7 +50,7 @@ class ExplorerTests(unittest.TestCase):
                 w.reload()
                 self.assertTrue(w.folder_items['A'].isExpanded())
                 self.assertFalse(w.folder_items['Z'].isExpanded())
-                with patch.object(w,'focus') as focus:
+                with patch.object(w,'edit') as focus:
                     w.list.activate(w.tree_items[n],0)
                     focus.assert_called_once_with(n)
                 w.board.cards[n].setPos(99,88)

@@ -1,6 +1,6 @@
 # Vision law
 
-Ứng dụng desktop Linux để ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch. Bản 1.0.0 đóng gói cho Ubuntu 26.04 x86_64; chưa kiểm tra trên Windows.
+Ứng dụng desktop Linux để ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch. Bản 1.1.0 đóng gói cho Ubuntu 26.04 x86_64; chưa kiểm tra trên Windows.
 
 Bản cài và portable nằm trong `release/`. Xem [hướng dẫn cài Linux](INSTALL-LINUX.md) và [báo cáo kiểm tra](RELEASE-VALIDATION-1.0.md). Bản đóng gói không cần cài Python.
 
@@ -11,7 +11,7 @@ cd vision-law
 ./run.sh
 ```
 
-Khi chạy từ mã nguồn: dùng Python 3.14 và PyQt6 6.10.2 như môi trường đã kiểm tra. Mặc định mở vault gần đây hoặc tạo vault chào mừng. Bấm tên vault phía dưới sidebar để mở/tạo vault khác; tối đa 8 vault gần đây được nhớ. Có launcher `vision-law.desktop` trong thư mục dự án. Logo là tinh thể bảy màu riêng, ở `assets/vision-law.svg`.
+Khi chạy từ mã nguồn: dùng Python 3.14 và PyQt6 6.10.2 như môi trường đã kiểm tra. Bản đóng gói mở vault gần đây hoặc tạo vault chào mừng. Mã nguồn mặc định chạy profile TEST với bản sao vault, không ghi vào vault gốc. Bấm tên vault phía dưới sidebar để mở/tạo vault khác; tối đa 8 vault gần đây được nhớ. Có launcher `vision-law.desktop` trong thư mục dự án. Logo là tinh thể bảy màu riêng, ở `assets/vision-law.svg`.
 
 ## Tệp và sao lưu
 
@@ -29,9 +29,9 @@ Dữ liệu bảng cũ tự chuyển từ `.vision-law/boards.json` sang `.vlaw`
 
 Bấm ghi chú để mở; bấm thư mục để mở/thu gọn. Thư mục đứng trước; trạng thái mở rộng được nhớ theo vault. Tên vault căn trái. Nút cạnh tên vault và trên thanh dọc ẩn/hiện sidebar.
 
-Chuột phải để tạo ghi chú/thư mục/bảng, di chuyển, đổi tên (F2), sao chép đường dẫn. Kéo thả để di chuyển. Đổi tên/di chuyển cập nhật các tham chiếu xác định được trong bảng và wikilink; chưa cập nhật đường dẫn Markdown dạng `[text](path)`.
+Chuột phải để tạo ghi chú/thư mục/bảng, di chuyển, đổi tên (F2), sao chép đường dẫn. Kéo thả để di chuyển. Đổi tên/di chuyển cập nhật các tham chiếu xác định được trong bảng và wikilink; cập nhật cả đường dẫn Markdown nội bộ dạng `[text](path)`.
 
-Chọn mục và nhấn **Delete**, hoặc chuột phải → **Chuyển vào thùng rác**. Có xác nhận trước khi chuyển; xóa thư mục bao gồm các mục con. Không xóa vĩnh viễn. Không có mục khôi phục trong menu; có thể lấy lại tệp từ thư mục `.trash` bằng trình quản lý tệp. Tham chiếu/vị trí nút được giữ để dùng lại khi khôi phục.
+Chọn mục và nhấn **Delete**, hoặc chuột phải → **Chuyển vào thùng rác**. Có xác nhận trước khi chuyển; xóa thư mục bao gồm các mục con. Các mục được chuyển vào thùng rác hệ điều hành; dùng trình quản lý thùng rác của vault trong app để khôi phục hoặc xóa vĩnh viễn. Mục cũ trong `.trash` vẫn được nhận diện. Tham chiếu/vị trí nút được giữ để dùng lại khi khôi phục.
 
 ## Bảng kiến thức
 
@@ -69,7 +69,7 @@ Chuột phải tiêu đề → **Phân loại quan hệ…** để chọn một 
 
 Khi mở vault, các quan hệ hiện có được rà và ghi thành phần **Dẫn chiếu** trong Markdown nguồn, có `[[đường dẫn]]`, danh mục, chú giải và tên bảng. Quan hệ mới cập nhật tự động. Một đích chỉ có một mục dự phòng; nếu thân bài đã có cùng wikilink thì không thêm wikilink trùng.
 
-Vision law ẩn phần này khỏi vùng giữa; Obsidian đọc được bằng Markdown thông thường. Dẫn chiếu dự phòng giữ lại khi bỏ quan hệ khỏi bảng để tránh mất dữ liệu. Không tự đồng bộ ngược bố cục từ Obsidian. Không sửa các dấu `vision-law-references:start/end` hoặc JSON trong HTML comment. Cập nhật phần dự phòng không gây xung đột giả với bản nháp đang soạn; sửa nội dung thật từ bên ngoài vẫn bị phát hiện.
+Vision law ẩn phần này khỏi vùng giữa; Obsidian đọc được bằng Markdown thông thường. Xóa quan hệ trên bảng sẽ bỏ phần dẫn chiếu do quan hệ đó quản lý; dẫn chiếu độc lập hoặc đến từ bảng khác vẫn giữ. Không tự đồng bộ ngược bố cục từ Obsidian. Không sửa các dấu `vision-law-references:start/end` hoặc JSON trong HTML comment. Cập nhật phần dự phòng không gây xung đột giả với bản nháp đang soạn; sửa nội dung thật từ bên ngoài vẫn bị phát hiện.
 
 ## Cửa sổ ghi chú nội bộ
 
@@ -78,6 +78,17 @@ Các cửa sổ nằm trong app, không tạo cửa sổ riêng của hệ đi�
 **Chia đôi** chỉ giữ tiêu đề, mô tả và nội dung, cuộn độc lập; Ctrl+S vẫn lưu. Thoát chia đôi khôi phục lược đồ. Chuyển/tách tab giữ bản nháp.
 
 Giữ **Tab**, bấm **Space** để hiện bảng chọn hình thu nhỏ theo cửa sổ vừa dùng. Bấm Space tiếp để đổi lựa chọn; thả Tab để mở; Esc hủy. Bảng chính cũng là một lựa chọn. Phím trong bảng chọn không lọt vào nội dung. Bố trí cửa sổ/nhóm tab ghi chú chưa phục hồi sau khi thoát app.
+
+## Các thao tác bổ sung trong 1.1
+
+- Giữ Ctrl khi kéo thẻ để hút mạnh vào hàng ngang/dọc; thả Ctrl kéo tự do. Ctrl+Z/Y bị khóa khi còn giữ kéo và dùng lại sau khi thả.
+- Ctrl+E ở bảng bật/tắt Chế độ xem. Rê chuột trên ống làm nổi các ghi chú liên quan khi đang xem hoặc zoom dưới 60%.
+- Bộ lọc cấp có dấu tích cho phép chọn nhiều cấp T1–T10. Khu vực có 5 cấp, có thể chỉnh khung và lọc hiển thị.
+- Tạo ghi chú trên bảng bằng ba click nền; ghi chú được đặt trong thư mục của bảng và có cấp mặc định T10. Kéo ghi chú từ cây trái vào bảng để thêm; mở từ cây không tự thêm vào bảng.
+- Dấu + giữa ống tạo nút rẽ nhánh. Cổng đang có kết nối: giữ khoảng 3 giây, đợi vòng tròn hoàn thành để thêm liên kết mới. Chuột phải cổng để chọn đích bằng tìm kiếm.
+- Thanh công cụ ghi chú: định dạng, highlight, heading, footnote, bảng hàng/cột, ảnh. Ctrl+Alt+F chèn footnote; Ctrl+click mở liên kết web. Ctrl+Shift+V dán văn bản và loại dòng trống, khác với Ctrl+V.
+- Ảnh mới được nhúng trong tệp Markdown, không cần thư mục `_attachments` và không phụ thuộc tệp gốc. Tệp sẽ lớn hơn; ảnh dạng data URI chưa được xác minh hiển thị trong Obsidian. Ảnh đường dẫn cũ vẫn được hỗ trợ.
+- Cây tệp giữ vị trí cuộn/mở rộng/mục chọn khi thao tác ở bảng/ghi chú. Đổi tên sửa tại dòng hiện có; dùng menu sắp xếp nếu muốn cập nhật thứ tự.
 
 ## Cài đặt và kiểm tra
 

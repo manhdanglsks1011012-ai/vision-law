@@ -16,12 +16,12 @@ class LiveEditorTests(unittest.TestCase):
         editor.heading(2);self.assertEqual(editor.toPlainText(),'## hello')
         editor.setPlainText('1. First');editor.moveCursor(QTextCursor.MoveOperation.End)
         QTest.keyClick(editor,Qt.Key.Key_Return)
-        self.assertEqual(editor.toPlainText(),'1. First\n2. ')
-        QTest.keyClick(editor,Qt.Key.Key_Return)
         self.assertEqual(editor.toPlainText(),'1. First\n')
+        QTest.keyClick(editor,Qt.Key.Key_Return)
+        self.assertEqual(editor.toPlainText(),'1. First\n\n')
         editor.setPlainText('- [x] Done');editor.moveCursor(QTextCursor.MoveOperation.End)
         QTest.keyClick(editor,Qt.Key.Key_Return)
-        self.assertEqual(editor.toPlainText(),'- [x] Done\n- [ ] ')
+        self.assertEqual(editor.toPlainText(),'- [x] Done\n')
         editor.close()
 
     def test_underline_and_nested_list_indentation_roundtrip(self):

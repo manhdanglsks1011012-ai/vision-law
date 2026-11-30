@@ -572,3 +572,25 @@ Giữ hủy bằng click nền hoặc Esc như cơ chế đã yêu cầu; khi h�
 - Tên trùng/không hợp lệ bị từ chối; giao dịch di chuyển có rollback, giữ nội dung và cho phép thử lại khi lỗi.
 - Các ghi chú cũ đã có tiêu đề khác tên tệp: xác nhận tiêu đề bằng Enter hoặc lưu một lần để đồng bộ; không quét đổi tên hàng loạt khi chỉ mở vault.
 - Sáu kiểm thử tích hợp riêng: đổi từ tiêu đề, từ cây tệp, nhiều bảng/editor và hộp chọn, trùng tên, lỗi ghi/khôi phục, đường dẫn tương đối/code, undo sau đổi tên.
+
+
+## Claim 19 — Liên kết Markdown trực quan và màu tím thống nhất
+
+- Ngày: 2026-11-24. Đã triển khai trong working tree bản TEST 1.1.0-test.3; giữ nguyên các sửa đổi bàn giao từ chat khác, chưa đăng GitHub/thay bản chính.
+- Liên kết, URL và ký hiệu Markdown dùng accent tím #a88bfa. Chỉ đổi cách hiển thị, không lưu mã màu vào nội dung note. Tiêu đề/chữ thường vẫn theo theme.
+- Gõ/dán [tên](URL) được nhận diện và hiển thị tên khi rời dòng; thêm Ctrl+K, nút toolbar và Chèn → Liên kết. Có sửa liên kết và dán URL lên vùng chữ đang chọn.
+- Soạn thảo dùng Ctrl+click mở liên kết; chế độ đọc/preview bấm link để mở. Chỉ mở http/https/mailto hoặc note .md; không thực thi scheme tùy ý.
+- Sửa riêng dạng link lồng bị đường dán rich text trước đây tạo ra: \[tên\]([URL](URL)), với hai URL giống nhau. Không sửa trong code. Khi note đó được mở lại, editor chuẩn hóa và tự lưu theo cấu hình, có backup/conflict check như bình thường. Không sửa hàng loạt tệp vault trong lượt này.
+- Quy tắc [[...]] ở hai bên giữ nguyên. Liên kết Markdown/URL không bị coi là đường ống tự động.
+- Bộ kiểm thử toàn working tree (gồm thay đổi bàn giao) đã đạt 80 tests; 8 kiểm thử mới cho chèn/hiển thị/dán/mở link, màu, bảng/danh sách, sửa link cũ và Ctrl+K.
+
+
+## Claim 20 — Footnote Markdown và Ctrl+Alt+F
+
+- Ngày: 2026-11-24. Đã triển khai trên working tree TEST 1.1.0-test.4, không thay bản chính/GitHub.
+- Ctrl+Alt+F, nút x¹ trên toolbar hoặc Chèn → Chú thích cuối trang tạo dấu chú thích tại con trỏ và đưa con trỏ xuống dòng định nghĩa ở cuối ghi chú. Dùng số kế tiếp sau các ID số đã có; không đổi các ID hiện hữu.
+- Nhận cú pháp [^id] và [^id]: Nội dung; hỗ trợ nhiều dòng có thụt 4 dấu cách, tên ID tùy chỉnh và nhiều tham chiếu cùng ID.
+- Số tham chiếu hiển thị nhỏ trên dòng và màu tím; footer có nhãn và ↩ quay lại. Soạn thảo dùng Ctrl+click, chế độ đọc/preview dùng click. Khi sửa dòng có thể thấy cú pháp gốc như Live Preview.
+- Markdown lưu giữ nguyên ký hiệu footnote, không lưu URL nội bộ dùng để điều hướng; không chuyển footnote thành quan hệ giữa các ghi chú.
+- Không diễn giải marker trong code hoặc marker được escape chỉ để minh họa. Dạng escape do editor cũ tạo được sửa hẹp khi có cả cặp tham chiếu và định nghĩa trùng ID, không có định nghĩa thường trùng; lưu qua backup/conflict check hiện có. Không sửa hàng loạt vault trong lượt này.
+- Kiểm tra số không trùng, sửa/lưu/mở lại, undo/redo, nội dung nhiều dòng, điều hướng và gõ cạnh số tham chiếu không mất chữ.
