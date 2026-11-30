@@ -14,3 +14,7 @@ Python 3.14.4, PyQt6/Qt 6.10.2, PyInstaller 6.22.3; Ubuntu 26.04 x86_64, glibc 2
 `packaging/verify_release.py` giải nén và chạy smoke-test, cài/cài lại/gỡ trong XDG tạm, validate desktop, kiểm tra thư viện thiếu. Báo cáo máy sinh nằm trong `release/package-tests.txt`, đi kèm bộ chuẩn bị phát hành. `BUILD-INFO.json` ghi phiên bản và commit nguồn; `SHA256SUMS` kiểm tra ba gói chính.
 
 Không cài đè ứng dụng thật hoặc mở vault người dùng trong quy trình kiểm tra. Chưa xác nhận máy ảo sạch, desktop/gesture thật, Windows hoặc Linux cũ hơn. Ảnh data URI trong Obsidian chưa được xác minh.
+
+## Kiểm tra gói sau build
+
+Đã phát hiện và sửa thiếu module nạp động khi mở note trong binary: build_binary.py đưa toàn bộ runtime module vào gói, loại test suite/launch_test. Smoke mode báo lỗi và thoát thay vì chờ modal offscreen. Chạy trực tiếp binary mới tạo/mở/sửa/lưu note trả `SMOKE_OK 1.1.0`, mã 0. 21 bài gate về release safety/stress/shortcuts/tiers chạy lại đạt sau sửa cấu hình.

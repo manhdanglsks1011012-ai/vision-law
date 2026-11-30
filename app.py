@@ -2047,6 +2047,14 @@ def main():
     app.setApplicationDisplayName('Vision law TEST' if testing else 'Vision law');app.setDesktopFileName('vision-law-test' if testing else 'vision-law')
     app.setWindowIcon(QIcon(str(Path(__file__).parent/'assets/vision-law.svg')))
     from runtime import configure_logging,default_vault,save_recovery,offer_recovery
+    smoke_errors=[]
+    if '--smoke-test' in sys.argv:
+        # A package probe must fail with diagnostics instead of waiting forever
+        # for a modal dialog on an offscreen display.
+        def smoke_dialog(parent,title,text,*args,**kwargs):
+            smoke_errors.append(str(title)+': '+str(text));print('SMOKE_DIALOG_ERROR '+smoke_errors[-1],file=sys.stderr,flush=True)
+            app.exit(2);return QMessageBox.StandardButton.Cancel
+        QMessageBox.warning=smoke_dialog;QMessageBox.critical=smoke_dialog;QMessageBox.information=smoke_dialog
     configure_logging();apply_theme(app)
     arguments=[arg for arg in sys.argv[1:] if not arg.startswith('--')]
     root=Path(arguments[0]).expanduser() if arguments else default_vault()
@@ -2060,11 +2068,13 @@ def main():
     if '--smoke-test' in sys.argv:
         def smoke():
             try:
+                if smoke_errors:raise RuntimeError('; '.join(smoke_errors))
                 if not window.vault or not window.boards:raise RuntimeError('Vault did not load')
                 name=window.vault.create('Kiểm tra đóng gói')
                 window.reload();window.add_to_board([name]);window.edit(name)
                 document=window.documents[name];document.input.setPlainText('Nội dung kiểm tra\n\nDòng thứ ba')
                 if not document.save():raise RuntimeError('Note save failed')
+                if smoke_errors:raise RuntimeError('; '.join(smoke_errors))
                 print('SMOKE_OK '+VERSION,flush=True)
                 window.close();app.quit()
             except Exception:
