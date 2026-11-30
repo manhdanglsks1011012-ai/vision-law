@@ -1,0 +1,36 @@
+import copy,tempfile,time,unittest
+from PyQt6.QtCore import Qt,QPointF
+from PyQt6.QtWidgets import QApplication,QGraphicsView
+from PyQt6.QtTest import QTest
+from app import Window
+from storage import Vault
+
+class LowZoomPanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();v=Vault(self.temp.name);self.a=v.create('A');self.c=v.create('B')
+        self.w=Window(self.temp.name);self.w.show();self.w.activateWindow();self.app.processEvents();self.b=self.w.board
+        self.b.cards[self.a].setPos(0,0);self.b.cards[self.c].setPos(800,0);self.w.add_connection(self.a,self.c);self.b.flow_timer.stop();self.w.fit()
+    def tearDown(self):self.w.close();self.temp.cleanup()
+    def pan(self):self.b.horizontalScrollBar().setValue(self.b.horizontalScrollBar().value()+16)
+    def test_low_zoom_scroll_reuses_pixels_then_restores_full_redraw(self):
+        self.b.set_zoom(.4);before={n:QPointF(c.pos()) for n,c in self.b.cards.items()};edges=copy.deepcopy(self.w.connections)
+        self.pan();self.app.processEvents()
+        self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate)
+        self.assertTrue(self.b._pan_restore_timer.isActive())
+        self.b._pan_restore_timer.stop();self.b.finish_camera_pan();self.app.processEvents()
+        self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.assertEqual(before,{n:c.pos() for n,c in self.b.cards.items()});self.assertEqual(self.w.connections,edges)
+        self.assertTrue(all(c.isVisible() for c in self.b.cards.values()))
+    def test_flow_pauses_during_low_zoom_pan_and_resumes_when_idle(self):
+        self.b.set_zoom(.4);self.pan();phase=self.b.flow_phase;self.b.animate_pipes();self.assertEqual(self.b.flow_phase,phase)
+        self.b._camera_busy_until=time.monotonic()-1;self.b.animate_pipes();self.assertNotEqual(self.b.flow_phase,phase)
+        self.b.set_zoom(.6);self.pan();phase=self.b.flow_phase;self.b.animate_pipes();self.assertNotEqual(self.b.flow_phase,phase)
+        self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+    def test_object_drag_uses_full_redraw_and_does_not_lock_undo(self):
+        self.b.set_zoom(.4);card=self.b.cards[self.a];start=self.b.mapFromScene(card.pos()+QPointF(100,60))
+        QTest.mousePress(self.b.viewport(),Qt.MouseButton.LeftButton,pos=start);self.assertTrue(self.b.history.dragging())
+        self.pan();self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        QTest.mouseRelease(self.b.viewport(),Qt.MouseButton.LeftButton,pos=start)
+        self.assertFalse(self.b.history.dragging())

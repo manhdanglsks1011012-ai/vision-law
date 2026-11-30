@@ -256,6 +256,8 @@ class Board(QGraphicsView):
         self.setSceneRect(-20000, -20000, 40000, 40000)
         from board_history import BoardHistory
         self.history=BoardHistory(self)
+        self._pan_restore_timer=QTimer(self);self._pan_restore_timer.setSingleShot(True);self._pan_restore_timer.setInterval(160)
+        self._pan_restore_timer.timeout.connect(self.finish_camera_pan)
         self.horizontalScrollBar().valueChanged.connect(self.camera_changed)
         self.verticalScrollBar().valueChanged.connect(self.camera_changed)
         self.grabGesture(Qt.GestureType.PinchGesture)
@@ -644,7 +646,9 @@ class Board(QGraphicsView):
                 self.draw_connection_preview(card.mapToScene(Card.PORTS[self.source_port]),self.mapToScene(event.position().toPoint()))
             event.accept();return
         super().mouseMoveEvent(event)
-        self.hover_pipe_at(event.position().toPoint())
+        # Do not dim/repaint the whole graph for pipes passing under a held
+        # hand-drag cursor. Normal hover returns when the pointer moves freely.
+        if not event.buttons():self.hover_pipe_at(event.position().toPoint())
 
     def mouseReleaseEvent(self,event):
         if self.regions.release(event):return
@@ -716,6 +720,7 @@ class Board(QGraphicsView):
     def animate_pipes(self):
         if not self.isVisible() or not self.edges: return
         if hasattr(self.window,'desk') and self.window.desk.area.isVisible():return
+        if self.transform().m11()<.5 and __import__('time').monotonic()<getattr(self,'_camera_busy_until',0):return
         self.flow_phase=(self.flow_phase+1.8)%100000
         if len(self.cards)>=500 and self.transform().m11()<.15:return
         visible=self.mapToScene(self.viewport().rect()).boundingRect()
@@ -912,13 +917,28 @@ class Board(QGraphicsView):
             return
         step = 32
         while step*self.transform().m11()<16:step*=2
-        for x in range(int(rect.left()) // step * step, int(rect.right()) + step, step):
-            for y in range(int(rect.top()) // step * step, int(rect.bottom()) + step, step):
-                painter.drawPoint(QPointF(x, y))
+        from PyQt6.QtGui import QPolygonF
+        points=QPolygonF([QPointF(x,y) for x in range(int(rect.left())//step*step,int(rect.right())+step,step) for y in range(int(rect.top())//step*step,int(rect.bottom())+step,step)])
+        if points:painter.drawPoints(points)
+
+    def scrollContentsBy(self,dx,dy):
+        timer=getattr(self,'_pan_restore_timer',None)
+        # Qt can scroll existing pixels and paint only newly exposed strips.
+        # FullViewportUpdate disables that fast path. Keep full redraws for
+        # moving/rerouting scene objects, and restore after camera motion ends.
+        if timer is not None:
+            if self.transform().m11()<.5 and not self.history.dragging():
+                self.setViewportUpdateMode(self.ViewportUpdateMode.MinimalViewportUpdate);timer.start()
+            else:self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+        super().scrollContentsBy(dx,dy)
+
+    def finish_camera_pan(self):
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+        self.viewport().update()
 
     def camera_changed(self,*_):
-        if not self.link_hover_enabled() and getattr(self,'_branch_hover',False):self.set_hover_connection(None)
-        if getattr(self,'hovered_connection',None) and hasattr(self,'overview'):self.set_hover_connection(self.hovered_connection,force=True)
+        self._camera_busy_until=__import__('time').monotonic()+.14
+        if getattr(self,'hovered_connection',None) or getattr(self,'_branch_hover',False):self.set_hover_connection(None)
         if hasattr(self,"regions"):
             self.regions.position_bar();self.regions.update_flags()
         if self.quick_preview.isVisible():self.quick_preview.reposition()

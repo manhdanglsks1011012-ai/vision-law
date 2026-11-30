@@ -2,7 +2,7 @@ import json
 import re
 import math
 from pathlib import Path
-from PyQt6.QtCore import Qt, QPointF
+from PyQt6.QtCore import Qt, QPointF, QLineF
 from PyQt6.QtGui import QColor, QPen, QPainterPath, QFont, QFontMetricsF, QPolygonF
 from PyQt6.QtWidgets import QGraphicsPathItem
 
@@ -65,7 +65,7 @@ class Pipe(QGraphicsPathItem):
     label=geometry_property('label');note=geometry_property('note');target_side=geometry_property('target_side');label_slot=geometry_property('label_slot')
     def __init__(self,path,color,board,label='',note='',target_side=None):
         super().__init__(path)
-        self.color=QColor(color); self.board=board
+        self.color=QColor(color); self.board=board;self._flow_cache=None
         self.label=label
         self.note=note;self.target_side=target_side;self.label_slot=0
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -87,6 +87,7 @@ class Pipe(QGraphicsPathItem):
         super().setData(key,value)
         self._text_rect_cache={};self._bounds_cache=None
     def setPath(self,path):
+        self._flow_cache=None
         self._text_rect_cache={};self._bounds_cache=None
         super().setPath(path)
         self._text_rect_cache={};self._bounds_cache=None
@@ -154,17 +155,23 @@ class Pipe(QGraphicsPathItem):
         length=path.length()
         if length < 1: return
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
-        step=max(65,length/256)
-        for i in range(max(1,int(length/step))):
-            distance=(i*step+self.board.flow_phase)%length
-            t=path.percentAtLength(distance)
-            point=path.pointAtPercent(t)
-            before=path.pointAtPercent(path.percentAtLength(max(0,distance-1)))
-            after=path.pointAtPercent(path.percentAtLength(min(length,distance+1)))
-            angle=math.atan2(after.y()-before.y(),after.x()-before.x())
-            for offset in (-0.65,0.65):
-                end=QPointF(point.x()-5*math.cos(angle+offset),point.y()-5*math.sin(angle+offset))
-                painter.drawLine(point,end)
+        scale=max(.01,abs(painter.worldTransform().m11()))
+        step=max(65,length/256,24/scale if scale<.5 else 0)
+        key=(step,self.board.flow_phase)
+        cache=getattr(self,'_flow_cache',None)
+        if cache is None or cache[0]!=key:
+            lines=[]
+            for i in range(max(1,int(length/step))):
+                distance=(i*step+self.board.flow_phase)%length
+                point=path.pointAtPercent(path.percentAtLength(distance))
+                before=path.pointAtPercent(path.percentAtLength(max(0,distance-1)))
+                after=path.pointAtPercent(path.percentAtLength(min(length,distance+1)))
+                angle=math.atan2(after.y()-before.y(),after.x()-before.x())
+                for offset in (-0.65,0.65):
+                    end=QPointF(point.x()-5*math.cos(angle+offset),point.y()-5*math.sin(angle+offset))
+                    lines.append(QLineF(point,end))
+            self._flow_cache=(key,lines)
+        if self._flow_cache[1]:painter.drawLines(self._flow_cache[1])
 
         for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:
             if not content:continue

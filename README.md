@@ -1,6 +1,6 @@
 # Vision law
 
-> **Bản 1.1.0**, chốt từ test .105. Chạy mã nguồn bằng `./run-test.sh` sẽ dùng cấu hình và bản sao vault riêng trong `.test-profile/vaults`; bản đóng gói dùng vault thông thường. Xem [hướng dẫn](docs/USER-GUIDE.md).
+> **V1.2 đang phát triển — dùng hằng ngày từ mã nguồn:** `./run.sh` hoặc `./run-test.sh` chạy cùng một profile và mở vault đã chọn trực tiếp, không tạo bản sao TEST. Bản phát hành GitHub 1.1.0 vẫn được giữ nguyên.
 
 Ứng dụng ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch, dành cho việc học và liên kết các khái niệm pháp luật.
 
