@@ -1876,8 +1876,12 @@ class Window(QMainWindow):
             self.layout_timer.stop()
             self.load(self.vault.root,preserve_documents=preserve_documents,skip_save=True)
 
-    def copy_path(self, path):
+    def copy_path(self, path, absolute=False):
+        if absolute:
+            if not self.vault:return
+            path=str(self.vault.folder_path(path or ''))
         QApplication.clipboard().setText(path)
+        self.statusBar().showMessage('Đã sao chép đường dẫn: '+path,5000)
 
     @stable_explorer
     def create_in_folder(self, folder, position=None):

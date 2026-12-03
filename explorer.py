@@ -155,8 +155,11 @@ class Explorer(QTreeWidget):
             menu.addSeparator()
             menu.addAction('Đổi tên…    F2',lambda: self.rename(item))
             menu.addAction('Di chuyển đến…',lambda: self.move_dialog(item))
+            menu.addAction('Sao chép đường dẫn đầy đủ',lambda: self.window.copy_path(self.relative(item),absolute=True))
             menu.addAction('Sao chép đường dẫn tương đối',lambda: self.window.copy_path(self.relative(item)))
             menu.addSeparator();menu.addAction('Chuyển vào thùng rác…',lambda:self.trash_item(item))
+        else:
+            menu.addSeparator();menu.addAction('Sao chép đường dẫn vault',lambda:self.window.copy_path('',absolute=True))
         menu.exec(self.viewport().mapToGlobal(pos))
 
     def trash_item(self,item,from_board=False):
