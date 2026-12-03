@@ -363,6 +363,11 @@ class Board(QGraphicsView):
     def dropEvent(self,event):
         name=self.dragged_note(event);self.clear_drop_preview()
         if not name:event.ignore();return
+        if name in self.cards:
+            from board_find import reveal_card
+            reveal_card(self.window,name)
+            self.window.statusBar().showMessage('“'+self.cards[name].title+'” đã có trên bảng · Đã chuyển đến vị trí ghi chú',6000)
+            event.setDropAction(Qt.DropAction.CopyAction);event.accept();return
         position=self.mapToScene(event.position().toPoint());self.history.commit()
         self.window.add_to_board([name]);self.cards[name].setPos(position)
         self.scene().clearSelection();self.cards[name].setSelected(True)

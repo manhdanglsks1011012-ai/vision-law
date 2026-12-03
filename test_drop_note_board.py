@@ -23,7 +23,30 @@ class DropNoteBoardTests(unittest.TestCase):
                 board.dropEvent(e);self.assertIsNone(board.drop_preview);self.assertEqual(board.cards[a].pos(),position)
                 self.assertEqual(v.path(a).read_bytes(),original);self.assertFalse(v.path('A.md').exists());self.assertNotIn(a,w.documents)
                 board.history.step(-1);self.assertNotIn(a,board.cards);self.assertTrue(v.path(a).exists());board.history.step(1);self.assertIn(a,board.cards)
-                e,state=self.event(w,a,QPoint(350,250));board.dropEvent(e);self.assertEqual(list(board.cards).count(a),1);self.assertEqual(board.cards[a].pos(),board.mapToScene(QPoint(350,250)))
+                original_position=QPointF(board.cards[a].pos());zoom=board.transform().m11()
+                board.centerOn(7000,5000)
+                e,state=self.event(w,a,QPoint(350,250));board.dropEvent(e)
+                self.assertTrue(state['accepted']);self.assertIsNone(board.drop_preview)
+                self.assertEqual(list(board.cards).count(a),1);self.assertEqual(board.cards[a].pos(),original_position)
+                center=board.mapFromScene(board.cards[a].mapToScene(board.cards[a].rect().center()))
+                self.assertLess((center-board.viewport().rect().center()).manhattanLength(),4)
+                self.assertTrue(board.cards[a].isSelected());self.assertEqual(board.transform().m11(),zoom)
+                self.assertIn('đã có trên bảng',w.statusBar().currentMessage());self.assertFalse(w.documents)
+                self.assertEqual(v.path(a).read_bytes(),original)
+            finally:w.close()
+    def test_duplicate_hidden_by_tier_filter_is_revealed_without_moving(self):
+        with tempfile.TemporaryDirectory() as root:
+            v=Vault(root);a=v.create('Hidden');w=Window(root);w.show()
+            try:
+                board=w.board;board.cards[a].setPos(5000,4000);w.save_layout()
+                actual=w.boards.get(w.active_board).get('styles',{}).get(a,{}).get('tier',1)
+                board.tiers.set(2 if actual!=2 else 3);self.assertFalse(board.cards[a].isVisible())
+                position=QPointF(board.cards[a].pos());names=set(board.cards)
+                event,state=self.event(w,a,QPoint(100,100));board.dropEvent(event)
+                self.assertTrue(state['accepted']);self.assertTrue(board.cards[a].isVisible())
+                self.assertEqual(board.cards[a].pos(),position);self.assertEqual(set(board.cards),names)
+                center=board.mapFromScene(board.cards[a].mapToScene(board.cards[a].rect().center()))
+                self.assertLess((center-board.viewport().rect().center()).manhattanLength(),4)
             finally:w.close()
     def test_cancel_and_non_note_drop_do_not_change_board(self):
         with tempfile.TemporaryDirectory() as root:

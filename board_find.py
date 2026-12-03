@@ -16,6 +16,19 @@ class BoardFindPicker(NoteOpenPicker):
         self.info.setText(self.info.text().replace('Enter để mở','Chọn hoặc Enter để đến vị trí'))
 
 
+def reveal_card(window,name):
+    """Navigate to an existing card without moving it or opening its editor."""
+    board=window.board;card=board.cards.get(name)
+    if card is None:return False
+    if not card.isVisible() and not board.tiers.set(0):return False
+    board.cancel_connection();board.placement.cancel();board.regions.clear();board.quick_preview.hide()
+    blocked=board.scene().blockSignals(True)
+    try:board.scene().clearSelection();card.setSelected(True)
+    finally:board.scene().blockSignals(blocked)
+    board.show_palette(None);board.centerOn(card.mapToScene(card.rect().center()));board.viewport().update();board.history.changed();board.setFocus()
+    return True
+
+
 def find_on_board(window):
     if not window.active_board:return
     identity=window.active_board;picker=BoardFindPicker(window)
@@ -23,12 +36,6 @@ def find_on_board(window):
         if picker.exec()!=QDialog.DialogCode.Accepted or identity!=window.active_board:return
         card=window.board.cards.get(picker.selected_name())
         if card is None:return
-        board=window.board
-        if not card.isVisible() and not board.tiers.set(0):return
-        board.cancel_connection();board.placement.cancel();board.regions.clear();board.quick_preview.hide()
-        blocked=board.scene().blockSignals(True)
-        try:board.scene().clearSelection();card.setSelected(True)
-        finally:board.scene().blockSignals(blocked)
-        board.show_palette(None);board.centerOn(card.mapToScene(card.rect().center()));board.viewport().update();board.history.changed();board.setFocus()
+        if not reveal_card(window,card.name):return
         window.statusBar().showMessage('Đã đến ghi chú: '+card.title,4000)
     finally:picker.deleteLater()
