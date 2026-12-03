@@ -5,6 +5,7 @@ from PyQt6.QtCore import Qt,QTimer,QPointF
 from PyQt6.QtGui import QPainter,QPen,QColor
 from PyQt6.QtWidgets import QGraphicsEllipseItem,QDialog,QVBoxLayout,QLabel,QCheckBox,QLineEdit,QPushButton,QMenu,QMessageBox,QDialogButtonBox,QApplication,QDoubleSpinBox,QSizePolicy
 from card_visuals import Pipe,orthogonal_path,style_for,stack_pipes_by_length
+from branch_routing import branch_path
 from branch_graph import note_endpoint,edge_endpoint,branch_endpoint,endpoint_notes,describe,prune
 
 class Junction(QGraphicsEllipseItem):
@@ -71,7 +72,7 @@ class PipeJunctions:
                 target=link['target'];parent=self.edge_items.get(tuple(target['edge'])) if target['kind']=='edge' else self.items.get(target['id']) if target['kind']=='branch' else None
                 color=parent.color.name() if parent else style_for(self.board.window,target['note'])['color'] if target['kind']=='note' else '#a88bfa'
                 labels=[c['name'] for c in self.data().get('relation_categories',[]) if c['id'] in link.get('categories',[])];label=' · '.join(labels) or 'Chưa phân loại'
-                path=self.board.pipe_path(a,b,link['source'].get('port','right'),target.get('port'),link.get('route_gap',64))
+                path=branch_path(self.board,a,b,link['source'],target,link.get('route_gap',64))
                 item=old.pop(identity,None)
                 if item is None or sip.isdeleted(item):
                     item=BranchPipe(path,color,self.board,label,link.get('note',''),target.get('port'));self.board.scene().addItem(item)
@@ -193,11 +194,17 @@ class PipeJunctions:
         if self.armed:
             a=self.point(self.pending)
             cursor=self.board.mapToScene(position)
+            hit=self.hit(position)
+            snapped=self.point(hit) if hit else None
+            if snapped is not None:cursor=snapped
             if self.rewire:
                 identity,field=self.rewire;link=next(link for link in self.data()['branch_links'] if link['id']==identity)
                 a=self.point(link['target'] if field=='source' else link['source'])
-                if a is not None:self.board.draw_connection_preview(cursor if field=='source' else a,a if field=='source' else cursor)
-            elif a is not None:self.board.draw_connection_preview(a,cursor)
+                if a is not None:
+                    start,end=(cursor,a) if field=='source' else (a,cursor)
+                    source,target=(hit,link['target']) if field=='source' else (link['source'],hit)
+                    self.board.draw_connection_preview(start,end,path=branch_path(self.board,start,end,source,target,link.get('route_gap',64)))
+            elif a is not None:self.board.draw_connection_preview(a,cursor,path=branch_path(self.board,a,cursor,self.pending,hit))
     def release(self,event):
         if event.button()!=Qt.MouseButton.LeftButton:return False
         hit=self.hit(event.position().toPoint())

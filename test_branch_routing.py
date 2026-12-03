@@ -1,0 +1,53 @@
+import tempfile,unittest,copy
+from PyQt6.QtCore import QPointF,QSettings
+from PyQt6.QtWidgets import QApplication
+from app import Window
+from storage import Vault
+from branch_graph import edge_endpoint,note_endpoint,branch_endpoint
+from branch_routing import branch_path,DIRECTIONS
+
+class BranchRoutingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.settings=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.settings.cleanup)
+        QSettings.setDefaultFormat(QSettings.Format.IniFormat);QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,cls.settings.name)
+        cls.app=QApplication.instance() or QApplication([])
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();v=Vault(self.tmp.name);self.a,self.b,self.c=[v.create(n) for n in ('A','B','C')];self.w=Window(self.tmp.name);self.w.show();self.board=self.w.board
+        self.board.cards[self.a].setPos(0,0);self.board.cards[self.b].setPos(650,0);self.w.add_connection(self.a,self.b,'right','left');self.root=edge_endpoint((self.a,self.b));self.mid=self.board.junctions.point(self.root)
+    def tearDown(self):self.w.close();self.tmp.cleanup()
+    def points(self,p):return [QPointF(p.elementAt(i).x,p.elementAt(i).y) for i in range(p.elementCount())]
+    def check(self,path,port):
+        points=self.points(path);self.assertGreaterEqual(len(points),2)
+        dx,dy=DIRECTIONS[port];last=points[-2]-points[-1]
+        self.assertGreater(last.x()*dx+last.y()*dy,0);self.assertAlmostEqual(last.x()*dy-last.y()*dx,0)
+        for p,q in zip(points,points[1:]):self.assertTrue(abs(p.x()-q.x())<.001 or abs(p.y()-q.y())<.001)
+        rect=self.board.cards[self.c].mapRectToScene(self.board.cards[self.c].rect())
+        for p,q in zip(points,points[1:]):
+            midpoint=(p+q)/2;self.assertFalse(rect.adjusted(.01,.01,-.01,-.01).contains(midpoint))
+    def test_aligned_left_port_never_becomes_vertical_I(self):
+        self.board.cards[self.c].setPos(self.mid.x(),300);target=note_endpoint(self.c,'left');self.board.junctions.commit(self.root,target)
+        link=self.board.junctions.data()['branch_links'][0];path=self.board.junctions.items[link['id']].path();self.check(path,'left');self.assertGreater(path.elementCount(),2)
+        before=copy.deepcopy(self.board.junctions.data()['branch_links']);self.board.cards[self.c].setPos(self.mid.x()+160,300);self.board.redraw_edges()
+        path=self.board.junctions.items[link['id']].path();self.check(path,'left');self.assertEqual(path.elementCount(),3);self.assertEqual(self.board.junctions.data()['branch_links'],before)
+        self.board.history.commit();self.assertTrue(self.board.history.step(-1));self.assertTrue(self.board.history.step(1))
+    def test_all_ports_in_both_directions_and_junction_types(self):
+        self.board.cards[self.c].setPos(self.mid.x(),300)
+        for port in DIRECTIONS:
+            target=note_endpoint(self.c,port);end=self.board.junctions.point(target)
+            p=branch_path(self.board,self.mid,end,self.root,target);self.check(p,port)
+            reverse=branch_path(self.board,end,self.mid,target,self.root).toReversed();self.check(reverse,port)
+        self.board.junctions.commit(self.root,note_endpoint(self.c,'top'));identity=self.board.junctions.data()['branch_links'][0]['id'];source=branch_endpoint(identity);start=self.board.junctions.point(source)
+        path=branch_path(self.board,start,self.board.junctions.point(note_endpoint(self.c,'left')),source,note_endpoint(self.c,'left'));self.check(path,'left')
+
+    def test_preview_and_rewire_match_final_paths(self):
+        self.board.cards[self.c].setPos(self.mid.x(),300);self.w.fit();self.board.set_zoom(.8);self.app.processEvents()
+        junctions=self.board.junctions;target=note_endpoint(self.c,'left');junctions.pending=self.root;junctions.armed=True
+        junctions.update_preview(self.board.mapFromScene(junctions.point(target)))
+        preview=self.points(self.board.connection_preview.path());self.check(self.board.connection_preview.path(),'left')
+        junctions.commit(self.root,target);identity=junctions.data()['branch_links'][0]['id']
+        self.assertEqual(self.points(junctions.items[identity].path()),preview)
+        junctions.pending=target;junctions.rewire=(identity,'target');junctions.armed=True
+        new=note_endpoint(self.c,'right');junctions.update_preview(self.board.mapFromScene(junctions.point(new)))
+        preview=self.points(self.board.connection_preview.path());self.check(self.board.connection_preview.path(),'right')
+        junctions.commit(target,new);self.assertEqual(self.points(junctions.items[identity].path()),preview)

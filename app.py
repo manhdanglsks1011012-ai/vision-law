@@ -808,12 +808,19 @@ class Board(QGraphicsView):
             rails[source_side+'_rail']=rail
         return orthogonal_path(a,b,source_side,target_side,**rails)
 
-    def draw_connection_preview(self,a,b):
+    def draw_connection_preview(self,a,b,path=None):
         self.edge_autopan.update()
         if self.connection_preview:
             self.scene().removeItem(self.connection_preview)
         hit=self.port_at(self.mapFromScene(b))
-        path = self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
+        if path is None:
+            junction=self.junctions.hit(self.mapFromScene(b))
+            if junction and junction['kind']!='note' and self.connecting:
+                from branch_routing import branch_path
+                from branch_graph import note_endpoint
+                end=self.junctions.point(junction)
+                path=branch_path(self,a,end,note_endpoint(self.connecting,self.source_port),junction) if end is not None else self.pipe_path(a,b,self.source_port)
+            else:path=self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
         self.connection_preview = self.scene().addPath(path,QPen(QColor('#c5a7ff'),2,Qt.PenStyle.DashLine))
         self.connection_preview.setZValue(-0.5)
 
