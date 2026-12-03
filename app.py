@@ -114,6 +114,8 @@ class Card(QGraphicsRectItem):
         if event.button()==Qt.MouseButton.LeftButton and not self.board.view_only:
             self.board.history.commit();self.board.history.tim.stop()
         self._snap_ctrl=bool(event.modifiers()&Qt.KeyboardModifier.ControlModifier)
+        self._ctrl_selection=event.button()==Qt.MouseButton.LeftButton and self._snap_ctrl and not self.board.view_only
+        self._ctrl_was_selected=self.isSelected()
         self._dragging=event.button()==Qt.MouseButton.LeftButton and not self.board.view_only
         self.board._snap_card=self;self.board._snap_cache=None
         self._preview_press=event.screenPos()
@@ -121,7 +123,7 @@ class Card(QGraphicsRectItem):
         self._preview_dragged=False
         self.board.quick_preview.hide()
         port=next((key for key,point in self.PORTS.items() if (point-event.pos()).manhattanLength()<16),None)
-        if event.button() == Qt.MouseButton.LeftButton and port and self.board.connections_enabled():
+        if event.button() == Qt.MouseButton.LeftButton and port and self.board.connections_enabled() and not self._ctrl_selection:
             self.board.connecting = self.name
             self.board.source_port = port
             self.board.window.statusBar().showMessage('Kéo đến ghi chú khác để tạo đường nối riêng cho bảng')
@@ -167,11 +169,14 @@ class Card(QGraphicsRectItem):
         self.board.edge_redraw_timer.stop()
         self.board.redraw_edges(geometry_only=True)
         self.board.guides=[];self.board.viewport().update()
-        super().mouseReleaseEvent(event)
         moved=(event.screenPos()-getattr(self,'_preview_press',event.screenPos())).manhattanLength()
+        if getattr(self,'_ctrl_selection',False) and moved<=3:
+            self.setSelected(not self._ctrl_was_selected);event.accept();return
+        super().mouseReleaseEvent(event)
         if event.button()==Qt.MouseButton.LeftButton and moved>3:
             self.board.history.tim.stop();self.board.window.save_layout();self.board.history.commit();self.board.window.statusBar().showMessage('Đã di chuyển ghi chú · Ctrl+Z để hoàn tác',2500)
         if (event.button()==Qt.MouseButton.LeftButton
+                and not getattr(self,'_ctrl_selection',False)
                 and not getattr(self,'_preview_dragged',False)
                 and moved<=3
                 and __import__("time").monotonic()-getattr(self,"_preview_started",0)<0.35
@@ -193,7 +198,8 @@ class Card(QGraphicsRectItem):
             self.board._dirty_cards.add(self.name)
             if hasattr(self.board,'overview'):self.board.overview.invalidate()
             if getattr(self.board,"batch_moving",False):return super().itemChange(change,value)
-            if getattr(self,'_dragging',False):
+            grabber=self.scene().mouseGrabberItem()
+            if getattr(self,'_dragging',False) or getattr(grabber,'_dragging',False):
                 self._preview_dragged=True
                 if not self.board.edge_redraw_timer.isActive():
                     self.board.edge_redraw_timer.start()
@@ -496,6 +502,8 @@ class Board(QGraphicsView):
             self.connection_preview.setPath(path)
 
     def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton and event.modifiers()&Qt.KeyboardModifier.ControlModifier and not self.view_only and isinstance(self.itemAt(event.position().toPoint()),Card):
+            super().mousePressEvent(event);return
         if self.regions.press(event):return
         if self.junctions.press(event):return
         if self.view_only:
@@ -830,6 +838,9 @@ class Board(QGraphicsView):
         super().keyReleaseEvent(event)
 
     def keyPressEvent(self,event):
+        if event.key() in (Qt.Key.Key_Delete,Qt.Key.Key_Backspace):
+            from board_selection import selected,remove
+            if selected(self):remove(self,selected(self));event.accept();return
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if event.key()==Qt.Key.Key_F:self.window.find_on_board();event.accept();return
             if event.key()==Qt.Key.Key_Z:self.history.step(1 if event.modifiers()&Qt.KeyboardModifier.ShiftModifier else -1);event.accept();return
@@ -842,6 +853,8 @@ class Board(QGraphicsView):
         super().keyPressEvent(event)
 
     def contextMenuEvent(self,event):
+        from board_selection import context as selection_context
+        if selection_context(self,event):return
         if self.regions.context(event):return
         endpoint=self.junctions.hit(event.pos())
         if endpoint is not None:
@@ -1860,16 +1873,8 @@ class Window(QMainWindow):
         self.refresh_links();self.board.history.commit()
 
     def remove_from_board(self,name):
-        if not self.active_board or self.board.view_only:return
-        data=self.boards.get(self.active_board)
-        data['edges']=[e for e in data['edges'] if name not in e]
-        data['positions'].pop(name,None)
-        from branch_graph import prune
-        prune(data)
-        card=self.board.cards.pop(name)
-        self.board.scene().removeItem(card)
-        self.save_layout()
-        self.refresh_links()
+        from board_selection import remove
+        remove(self.board,[name])
 
     def reload(self, preserve_documents=False):
         if self.vault:
