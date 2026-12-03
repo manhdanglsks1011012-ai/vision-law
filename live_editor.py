@@ -55,7 +55,9 @@ def inline_source(block):
         if fmt.fontFixedPitch():value='`'+value.replace('`','\\`')+'`'
         else:
             value=_escape(value)
-            if fmt.fontWeight()>=QFont.Weight.Bold:value='**'+value+'**'
+            if fmt.fontWeight()>=QFont.Weight.Bold:
+                match=re.match(r'^(\s*)(.*?)(\s*)$',value,re.S)
+                value=match[1]+('**'+match[2]+'**' if match[2] else '')+match[3]
             if fmt.fontItalic():value='*'+value+'*'
             if fmt.fontUnderline() and not fmt.isAnchor():value='<u>'+value+'</u>'
             if fmt.fontStrikeOut():value='~~'+value+'~~'
@@ -117,7 +119,10 @@ class LiveEditor(QTextEdit):
         self._original=text;self._dirty=False;self._raw_number=None;self._source_cache=None
         widths=WIDTHS.search(text)
         visible=WIDTHS.sub('',text)
+        from table_merging import extract_spans
+        visible,spans=extract_spans(visible)
         visible,self._hidden=hide_wikilinks(visible)
+        if spans:visible+='\n<!-- vision-law-table-spans: '+json.dumps(spans,separators=(',',':'))+' -->'
         from reading_view import render_markdown
         render_markdown(self,visible)
         self.setUndoRedoEnabled(False)
@@ -142,23 +147,27 @@ class LiveEditor(QTextEdit):
 
     def _serialize(self):
         lines=[];block=self.document().firstBlock();visited=set();list_numbers={}
-        widths=[];last_was_table=False
+        widths=[];spans=[];last_was_table=False
         while block.isValid():
             cursor=QTextCursor(block);table=cursor.currentTable()
             if table:
                 if table.firstPosition() in visited:block=block.next();continue
-                visited.add(table.firstPosition());rows=[]
+                visited.add(table.firstPosition());rows=[];table_spans=[]
                 for row in range(table.rows()):
                     values=[]
                     for col in range(table.columns()):
-                        cell=table.cellAt(row,col);b=cell.firstCursorPosition().block();parts=[]
+                        cell=table.cellAt(row,col)
+                        if cell.row()!=row or cell.column()!=col:values.append('');continue
+                        b=cell.firstCursorPosition().block();parts=[]
                         while b.isValid() and b.position()<cell.lastCursorPosition().position():parts.append(inline_source(b));b=b.next()
+                        if cell.rowSpan()>1 or cell.columnSpan()>1:table_spans.append({'row':row,'column':col,'rows':cell.rowSpan(),'columns':cell.columnSpan(),'content':'\n\n'.join(parts)})
                         values.append('<br>'.join(parts).replace('\n','<br>'))
                     rows.append('| '+' | '.join(values)+' |')
                 if rows:
                     if lines:lines.append('')
                     lines.append(rows[0]);lines.append('| '+' | '.join(['---']*table.columns())+' |');lines.extend(rows[1:])
                     last_was_table=True
+                spans.append({'cells':table_spans})
                 weights=table_column_weights(table);total=sum(weights)
                 widths.append({'columns':[round(v/total*100,3) for v in weights],'width':table.format().width().rawValue() or 100})
                 block=self.document().findBlock(table.lastPosition()).next();continue
@@ -203,6 +212,7 @@ class LiveEditor(QTextEdit):
         result='\n'.join(lines)
         if self._hidden:result+='\n'+''.join(self._hidden)
         if widths:result+='\n<!-- vision-law-table-widths: '+json.dumps(widths,separators=(',',':'))+' -->'
+        if any(entry['cells'] for entry in spans):result+='\n<!-- vision-law-table-spans: '+json.dumps(spans,separators=(',',':'))+' -->'
         return result
 
     def toPlainText(self):
@@ -466,6 +476,14 @@ class LiveEditor(QTextEdit):
         elif op=='row-delete':table.removeRows(first_row,row_count)
         elif op=='column-delete':table.removeColumns(first_column,column_count)
         elif op=='equal':self.set_table_widths(table,[1]*table.columns())
+        elif op=='merge':
+            from table_merging import selected_rectangle
+            rectangle=selected_rectangle(c)
+            if rectangle:
+                table.mergeCells(*rectangle);self.setTextCursor(table.cellAt(rectangle[0],rectangle[1]).firstCursorPosition())
+        elif op=='split':
+            anchors={(table.cellAt(r,k).row(),table.cellAt(r,k).column()) for r in range(first_row,first_row+row_count) for k in range(first_column,first_column+column_count)}
+            for r,k in sorted(anchors):table.splitCell(r,k,1,1)
         elif op=='table-width':
             value,ok=QInputDialog.getDouble(self,'Độ rộng bảng','Tỷ lệ vùng viết (%)',table.format().width().rawValue() or 100,10,100,1)
             if ok:
@@ -535,6 +553,13 @@ class LiveEditor(QTextEdit):
         grid.cellEntered.connect(highlight)
         grid.cellClicked.connect(lambda r,c:(self.insert_table(r+1,c+1),menu.close()))
         if self.textCursor().currentTable():
+            menu.addSeparator()
+            from table_merging import selected_rectangle
+            merge=menu.addAction('Gộp ô đã chọn',lambda:self.table_operation('merge'))
+            merge.setEnabled(not self.isReadOnly() and selected_rectangle(self.textCursor()) is not None)
+            split=menu.addAction('Tách ô đã gộp',lambda:self.table_operation('split'))
+            cursor=self.textCursor();table=cursor.currentTable();cell=table.cellAt(cursor)
+            split.setEnabled(not self.isReadOnly() and (cursor.hasComplexSelection() or cell.rowSpan()>1 or cell.columnSpan()>1))
             menu.addSeparator()
             for label,op in [('Thêm hàng bên dưới','row-add'),('Thêm cột bên phải','column-add'),('Xóa hàng','row-delete'),('Xóa cột','column-delete'),('Chọn hàng','select-row'),('Chọn cột','select-column'),('Chọn bảng','select-table'),('Chia đều độ rộng cột','equal'),('Độ rộng bảng…','table-width'),('Độ rộng cột…','column-width'),('Xóa bảng','delete')]:menu.addAction(label,lambda checked=False,o=op:self.table_operation(o))
         return menu

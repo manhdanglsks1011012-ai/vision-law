@@ -39,6 +39,8 @@ def literal_list_markers(text):
 
 
 def render_markdown(view,text):
+    from table_merging import extract_spans,restore_spans
+    text,spans=extract_spans(text)
     if not hasattr(view,'scroll_sync'):
         from editor_scroll import ScrollRangeSync
         view.scroll_sync=ScrollRangeSync(view)
@@ -79,6 +81,7 @@ def render_markdown(view,text):
         cursor.insertFragment(QTextDocumentFragment(fragment))
         if first.isValid():QTextCursor(first).setBlockFormat(first_format)
         has_content=True
+    restore_spans(document_tables(document),spans)
     from note_images import decorate_images
     decorate_images(document)
     normalize_tables(document)
