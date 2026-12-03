@@ -7,6 +7,23 @@ from storage import Vault
 class OpenNotesButtonTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+    def test_button_stays_in_viewport_corner_after_pan_zoom_and_resize(self):
+        with tempfile.TemporaryDirectory() as root:
+            Vault(root).create('A');w=Window(root);w.show();self.app.processEvents()
+            try:
+                board=w.board;button=board.open_notes_button
+                def anchored():
+                    self.assertEqual(button.x(),max(0,board.viewport().width()-button.width()-16))
+                    self.assertEqual(button.y(),max(0,board.viewport().height()-button.height()-16))
+                for zoom in (.24,.49,.8):
+                    board.set_zoom(zoom);self.app.processEvents();anchored()
+                    for x,y in ((1700,900),(-2200,-1400),(300,400)):
+                        board.centerOn(x,y);self.app.processEvents();anchored()
+                    board.horizontalScrollBar().setValue(board.horizontalScrollBar().value()+120)
+                    board.verticalScrollBar().setValue(board.verticalScrollBar().value()-80)
+                    self.app.processEvents();anchored()
+                w.resize(1000,700);self.app.processEvents();anchored()
+            finally:w.close()
     def test_menu_restores_existing_tabs_and_minimized_windows(self):
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);a,b=[v.create(n) for n in ('A','B')];w=Window(root);w.show()

@@ -956,6 +956,10 @@ class Board(QGraphicsView):
                 self.setViewportUpdateMode(self.ViewportUpdateMode.MinimalViewportUpdate);timer.start()
             else:self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
         super().scrollContentsBy(dx,dy)
+        # The low-zoom pixel-scroll path also moves viewport child widgets.
+        # Restore the screen-space anchor after Qt has finished scrolling.
+        button=getattr(self,'open_notes_button',None)
+        if button is not None:button.place()
 
     def finish_camera_pan(self):
         self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
