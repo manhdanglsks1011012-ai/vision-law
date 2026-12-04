@@ -26,7 +26,10 @@ class PipeInteractionTests(unittest.TestCase):
                 QTest.mouseMove(board.viewport(),point,30);self.app.processEvents();self.assertEqual(board.hovered_connection,(a,c))
                 event=QHelpEvent(QEvent.Type.ToolTip,point,board.viewport().mapToGlobal(point))
                 with patch('PyQt6.QtWidgets.QToolTip.showText') as tooltip:
-                    self.app.sendEvent(board.viewport(),event);self.assertEqual(tooltip.call_args.args[1],long.label)
+                    self.app.sendEvent(board.viewport(),event)
+                    text=tooltip.call_args.args[1]
+                    self.assertIn('Từ',text);self.assertIn('Đến',text);self.assertIn('<b>A</b>',text);self.assertIn('<b>C</b>',text)
+                    self.assertIn(long.label,text);self.assertNotIn('.md',text)
                 long.setPath(orthogonal_path(QPointF(130,0),QPointF(1430,0),'top','top',-64))
                 self.assertIs(board.itemAt(board.mapFromScene(QPointF(500,-64))),short)
             finally:w.close()

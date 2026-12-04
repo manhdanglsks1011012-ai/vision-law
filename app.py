@@ -1011,7 +1011,8 @@ class Board(QGraphicsView):
             item=self.itemAt(event.pos());item=getattr(item,'owner',item)
             if isinstance(item,Pipe):
                 from html import escape
-                text=('<qt>'+escape(item.note).replace('\n','<br>')+'</qt>') if item.note and item.note_rect().contains(self.mapToScene(event.pos())) else item.label
+                from pipe_preview import pipe_preview
+                text=('<qt>'+escape(item.note).replace('\n','<br>')+'</qt>') if item.note and item.note_rect().contains(self.mapToScene(event.pos())) else pipe_preview(self,item)
                 QToolTip.showText(event.globalPos(),text,self.viewport());return True
         if event.type()==QEvent.Type.Leave and hasattr(self,'junctions'):
             self.set_hover_connection(None);self._branch_hover=False
