@@ -1,5 +1,5 @@
 from pathlib import Path
-from PyQt6.QtCore import Qt, QPointF, QPoint, QTimer
+from PyQt6.QtCore import Qt, QPointF, QPoint
 from PyQt6.QtGui import QPainter, QPen, QColor, QDrag
 from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem, QMenu, QInputDialog, QMessageBox
 from icons import icon
@@ -55,10 +55,10 @@ class Explorer(QTreeWidget):
         self.setUniformRowHeights(True)
         self.setExpandsOnDoubleClick(False)
         self.setDragEnabled(True)
-        self.setAcceptDrops(True)
-        self.setDropIndicatorShown(True)
-        self.setDragDropMode(self.DragDropMode.InternalMove)
-        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setAcceptDrops(False)
+        self.setDropIndicatorShown(False)
+        self.setDragDropMode(self.DragDropMode.DragOnly)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
         self.itemClicked.connect(self.activate)
@@ -66,9 +66,6 @@ class Explorer(QTreeWidget):
         self.itemCollapsed.connect(self.remember)
         self.currentItemChanged.connect(lambda *_: self.viewport().update())
         self.rebuilding=False
-        from explorer_drag import DropHint
-        self.drop_hint=DropHint(self);self._drag_source=None;self._hover_folder=None
-        self.expand_timer=QTimer(self);self.expand_timer.setSingleShot(True);self.expand_timer.setInterval(650);self.expand_timer.timeout.connect(self.expand_drop_folder)
 
     def sortItems(self,column,order):
         self._sort_mode=self.window.vault_pref('sort','name-asc') if self.window.vault else 'name-asc';self._sort_cache={}
@@ -220,10 +217,15 @@ class Explorer(QTreeWidget):
     def move_dialog(self,item):
         if not item: return
         relative=self.relative(item)
-        folders=['']+[f for f in self.window.vault.folders() if f!=relative and not f.startswith(relative+'/')]
-        labels=['Gốc vault']+folders[1:]
-        chosen,ok=QInputDialog.getItem(self,'Di chuyển','Thư mục đích:',labels,0,False)
-        if ok: self.relocate(relative,str(Path(folders[labels.index(chosen)])/Path(relative).name))
+        from move_picker import MovePicker
+        from PyQt6.QtWidgets import QDialog
+        picker=MovePicker(self.window,relative)
+        try:
+            if picker.exec()==QDialog.DialogCode.Accepted:
+                destination=str(Path(picker.folder())/Path(relative).name)
+                if self.relocate(relative,destination):
+                    self.window.statusBar().showMessage('Đã chuyển “'+Path(relative).name+'” vào '+(picker.folder() or 'gốc vault'),5000)
+        finally:picker.deleteLater()
 
     def relocate(self,source,destination):
         try:
@@ -242,62 +244,14 @@ class Explorer(QTreeWidget):
 
     def startDrag(self,supportedActions):
         item=self.currentItem()
-        if not item:return
+        # Dragging out to the board remains available for notes only.
+        if not item or item.data(0,NOTE) is None:return
         from explorer_drag import MIME,drag_pixmap
         source=self.relative(item);mime=self.mimeData([item]);mime.setData(MIME,source.encode('utf-8'))
-        drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(drag_pixmap(item,source));drag.setHotSpot(QPoint(20,18));self._drag_source=source
-        try:drag.exec(Qt.DropAction.MoveAction|Qt.DropAction.CopyAction,Qt.DropAction.MoveAction)
-        finally:
-            self.expand_timer.stop();self._drag_source=None;self._hover_folder=None
-            if not self.drop_hint.success:self.drop_hint.clear()
+        drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(drag_pixmap(item,source));drag.setHotSpot(QPoint(20,18))
+        drag.exec(Qt.DropAction.CopyAction,Qt.DropAction.CopyAction)
 
-    def drop_target(self,position,source):
-        target=self.itemAt(position)
-        folder=(target.data(0,FOLDER) if target and target.data(0,FOLDER) is not None else str(Path(self.relative(target)).parent) if target else '')
-        folder='' if folder=='.' else folder
-        destination=str(Path(folder)/Path(source).name)
-        valid=destination!=source and folder!=source and not folder.startswith(source+'/') and not (self.window.vault.root/destination).exists()
-        return folder,destination,valid
-
-    def dragEnterEvent(self,event):
-        from explorer_drag import MIME
-        if event.source() is self and event.mimeData().hasFormat(MIME):event.setDropAction(Qt.DropAction.MoveAction);event.accept()
-        else:event.ignore()
-
-    def dragMoveEvent(self,event):
-        from explorer_drag import MIME
-        if event.source() is not self or not event.mimeData().hasFormat(MIME):event.ignore();return
-        source=bytes(event.mimeData().data(MIME)).decode('utf-8');folder,_,valid=self.drop_target(event.position().toPoint(),source)
-        if folder!=self._hover_folder:
-            self.expand_timer.stop();self._hover_folder=folder
-            if valid and folder:self.expand_timer.start()
-        self.drop_hint.show_target(folder,valid)
-        if valid:event.setDropAction(Qt.DropAction.MoveAction);event.accept()
-        else:event.ignore()
-        # Keep Qt's edge autoscroll without invoking its internal row-reordering logic.
-        point=event.position().toPoint();bar=self.verticalScrollBar()
-        if point.y()<25:bar.setValue(bar.value()-1)
-        elif point.y()>self.viewport().height()-25:bar.setValue(bar.value()+1)
-
-    def expand_drop_folder(self):
-        item=self.window.folder_items.get(self._hover_folder)
-        if item is not None:item.setExpanded(True)
-
-    def dragLeaveEvent(self,event):
-        self.expand_timer.stop();self._hover_folder=None;self.drop_hint.clear();event.accept()
-
-    def dropEvent(self,event):
-        from explorer_drag import MIME
-        self.expand_timer.stop()
-        if event.source() is not self or not event.mimeData().hasFormat(MIME):event.ignore();self.drop_hint.clear();return
-        source=bytes(event.mimeData().data(MIME)).decode('utf-8');folder,destination,valid=self.drop_target(event.position().toPoint(),source)
-        if not valid:event.ignore();self.drop_hint.clear();return
-        if self.relocate(source,destination):
-            item=self.window.folder_items.get(folder)
-            if item is not None:item.setExpanded(True)
-            moved=self.window.tree_items.get(destination) or self.window.folder_items.get(destination)
-            if moved is not None:self.setCurrentItem(moved);self.scrollToItem(moved)
-            self.drop_hint.show_target(folder,True,destination,True);self.drop_hint.clear(fade=True)
-            self.window.statusBar().showMessage('Đã chuyển “'+Path(source).name+'” vào '+(folder or 'gốc vault'))
-            event.setDropAction(Qt.DropAction.MoveAction);event.accept()
-        else:event.ignore();self.drop_hint.clear()
+    def dragEnterEvent(self,event):event.ignore()
+    def dragMoveEvent(self,event):event.ignore()
+    def dragLeaveEvent(self,event):event.ignore()
+    def dropEvent(self,event):event.ignore()
