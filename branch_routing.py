@@ -4,6 +4,17 @@ from PyQt6.QtGui import QPainterPath
 
 DIRECTIONS={'left':(-1,0),'right':(1,0),'top':(0,-1),'bottom':(0,1)}
 
+def prefers_z(board,source,target):
+    from card_visuals import style_for
+    endpoint=target if target and target.get('kind')=='note' else source
+    return bool(endpoint and endpoint.get('kind')=='note' and style_for(board.window,endpoint['note'])['tier']==10)
+
+def note_path(board,a,b,source_name,target_name,source_side,target_side,gap=64):
+    source={'kind':'note','note':source_name,'port':source_side}
+    target={'kind':'note','note':target_name,'port':target_side}
+    if prefers_z(board,source,target):return branch_path(board,a,b,source,target,gap)
+    return board.pipe_path(a,b,source_side,target_side,gap)
+
 def branch_path(board,a,b,source,target,gap=64):
     def side(endpoint):return endpoint.get('port') if endpoint and endpoint.get('kind')=='note' else None
     first,last=side(source),side(target)
@@ -35,7 +46,12 @@ def branch_path(board,a,b,source,target,gap=64):
         for p in points[1:]:result.lineTo(p)
         return result
     # Prefer a true one-corner L, or a straight route only if port directions fit.
-    candidates=([[a,b]] if abs(a.x()-b.x())<.001 or abs(a.y()-b.y())<.001 else [])+[[a,QPointF(a.x(),b.y()),b],[a,QPointF(b.x(),a.y()),b]]
+    candidates=([[a,b]] if abs(a.x()-b.x())<.001 or abs(a.y()-b.y())<.001 else [])
+    if prefers_z(board,source,target) and abs(a.x()-b.x())>.001 and abs(a.y()-b.y())>.001:
+        x=(a.x()+b.x())/2;y=(a.y()+b.y())/2
+        candidates.extend([[a,QPointF(x,a.y()),QPointF(x,b.y()),b],
+                           [a,QPointF(a.x(),y),QPointF(b.x(),y),b]])
+    candidates.extend([[a,QPointF(a.x(),b.y()),b],[a,QPointF(b.x(),a.y()),b]])
     for points in candidates:
         points=clean(points)
         if valid(points):return path(points)

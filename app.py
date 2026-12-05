@@ -505,7 +505,8 @@ class Board(QGraphicsView):
         if hit and hit[0]==pair[0 if endpoint=='source' else 1]:
             if endpoint=='source':source_side=hit[1]
             else:target_side=hit[1]
-        path=self.pipe_path(cursor if endpoint=='source' else start,end if endpoint=='source' else cursor,source_side,target_side,data.get('edge_styles',{}).get('\n'.join(pair),{}).get('route_gap',64))
+        from branch_routing import note_path
+        path=note_path(self,cursor if endpoint=='source' else start,end if endpoint=='source' else cursor,pair[0],pair[1],source_side,target_side,data.get('edge_styles',{}).get('\n'.join(pair),{}).get('route_gap',64))
         if self.connection_preview is None:
             self.connection_preview=Pipe(path,style_for(self.window,pair[1])['color'],self)
             self.scene().addItem(self.connection_preview)
@@ -831,7 +832,9 @@ class Board(QGraphicsView):
                 from branch_graph import note_endpoint
                 end=self.junctions.point(junction)
                 path=branch_path(self,a,end,note_endpoint(self.connecting,self.source_port),junction) if end is not None else self.pipe_path(a,b,self.source_port)
-            else:path=self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
+            else:
+                from branch_routing import note_path
+                path=note_path(self,a,b,self.connecting,hit[0],self.source_port,hit[1]) if hit and self.connecting else self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
         self.connection_preview = self.scene().addPath(path,QPen(QColor('#c5a7ff'),2,Qt.PenStyle.DashLine))
         self.connection_preview.setZValue(-0.5)
 
@@ -1072,7 +1075,8 @@ class Board(QGraphicsView):
             target_side=ports.get('target','left' if forward else 'right')
             if source_side==target_side:self._loop_pairs.add((source,target))
             edge_style=self.window.boards.get(self.window.active_board).get('edge_styles',{}).get(edge_key,{})
-            path=self.pipe_path(a,b,source_side,target_side,edge_style.get('route_gap',64))
+            from branch_routing import note_path
+            path=note_path(self,a,b,source,target,source_side,target_side,edge_style.get('route_gap',64))
             # Prefer the other L orientation if the first would enter a card body.
             from PyQt6.QtGui import QPainterPathStroker
             stroker=QPainterPathStroker();stroker.setWidth(1)

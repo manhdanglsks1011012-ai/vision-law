@@ -51,3 +51,40 @@ class BranchRoutingTests(unittest.TestCase):
         new=note_endpoint(self.c,'right');junctions.update_preview(self.board.mapFromScene(junctions.point(new)))
         preview=self.points(self.board.connection_preview.path());self.check(self.board.connection_preview.path(),'right')
         junctions.commit(target,new);self.assertEqual(self.points(junctions.items[identity].path()),preview)
+
+    def test_gray_branch_prefers_z_and_changes_to_straight_when_aligned(self):
+        self.board.set_style(self.c,tier=10);self.board.cards[self.c].setPos(self.mid.x()+160,300)
+        target=note_endpoint(self.c,'left');self.board.junctions.commit(self.root,target)
+        identity=self.board.junctions.data()['branch_links'][0]['id'];path=self.board.junctions.items[identity].path()
+        self.check(path,'left');self.assertEqual(path.elementCount(),4)
+        self.board.cards[self.c].setPos(self.mid.x()+160,self.mid.y()-52);self.board.redraw_edges()
+        path=self.board.junctions.items[identity].path();self.check(path,'left');self.assertEqual(path.elementCount(),2)
+        self.board.cards[self.c].setPos(self.mid.x()+160,300);self.board.redraw_edges()
+        self.assertEqual(self.board.junctions.items[identity].path().elementCount(),4)
+
+    def test_gray_vertical_z_and_vertical_straight(self):
+        self.board.set_style(self.c,tier=10);self.board.cards[self.c].setPos(self.mid.x()+100,300)
+        target=note_endpoint(self.c,'top');end=self.board.junctions.point(target)
+        p=branch_path(self.board,self.mid,end,self.root,target);self.check(p,'top');self.assertEqual(p.elementCount(),4)
+        self.board.cards[self.c].setPos(self.mid.x()-130,300);end=self.board.junctions.point(target)
+        p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),2)
+
+    def test_gray_note_edge_and_preview_use_same_z_router(self):
+        self.board.set_style(self.c,tier=10);self.board.cards[self.c].setPos(650,300)
+        self.w.add_connection(self.a,self.c,'right','left');self.board.set_zoom(1);self.app.processEvents()
+        pipe=self.board._edge_map[(self.a,self.c)];self.assertEqual(pipe.path().elementCount(),4)
+        self.board.connecting=self.a;self.board.source_port='right'
+        start=self.board.cards[self.a].mapToScene(self.board.cards[self.a].PORTS['right']);end=self.board.cards[self.c].mapToScene(self.board.cards[self.c].PORTS['left'])
+        self.board.draw_connection_preview(start,end)
+        self.assertEqual(self.points(self.board.connection_preview.path()),self.points(pipe.path()))
+        self.board.cancel_connection()
+        self.board.cards[self.c].setPos(650,0);self.board.redraw_edges();self.assertEqual(self.board._edge_map[(self.a,self.c)].path().elementCount(),2)
+
+    def test_gray_keeps_same_port_u_and_non_gray_keeps_l(self):
+        self.board.set_style(self.c,tier=10);self.board.cards[self.c].setPos(650,300)
+        target=note_endpoint(self.c,'left');end=self.board.junctions.point(target)
+        p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),4)
+        self.board.set_style(self.c,tier=7)
+        p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),3)
+        self.board.set_style(self.c,tier=10);self.w.add_connection(self.a,self.c,'top','top')
+        p=self.board._edge_map[(self.a,self.c)].path();self.assertLess(p.elementAt(1).y,min(p.elementAt(0).y,p.elementAt(3).y))
