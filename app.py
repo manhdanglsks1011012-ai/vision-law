@@ -249,7 +249,7 @@ class Board(QGraphicsView):
         self.palette = None
         self.palette_name = None
         self.flow_timer = QTimer(self)
-        self.flow_timer.setInterval(80)
+        self.flow_timer.setInterval(125)
         self.flow_timer.timeout.connect(self.animate_pipes)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Repaint the canvas together while dragging nodes and rerouting edges.
@@ -735,9 +735,17 @@ class Board(QGraphicsView):
     def animate_pipes(self):
         if not self.power_flow.allowed():self.flow_timer.stop();return
         if __import__('time').monotonic()<getattr(self,'_camera_busy_until',0):return
-        self.flow_phase=(self.flow_phase+3.6)%100000
-        item=self.power_flow.target()
-        if item is not None:item.update()
+        self.flow_phase=(self.flow_phase+self.flow_timer.interval()*.045)%100000
+        from PyQt6.QtGui import QRegion
+        region=QRegion();visible=self.mapToScene(self.viewport().rect()).boundingRect();padding=max(12,9*self.transform().m11())
+        for item in self.scene().items(visible):
+            if isinstance(item,Pipe) and item.isVisible():
+                for polygon in item.path().toSubpathPolygons(self.viewportTransform()):
+                    for a,b in zip(polygon,list(polygon)[1:]):
+                        rect=QRectF(a,b).normalized().adjusted(-padding,-padding,padding,padding).toAlignedRect().intersected(self.viewport().rect())
+                        if not rect.isEmpty():region|=QRegion(rect)
+        # Invalidate only the pipe strips; do not ask the scene to repaint every card.
+        if not region.isEmpty():self.viewport().update(region)
 
     def update_palette_position(self):
         if self.palette and self.palette_name in self.cards:
@@ -985,7 +993,7 @@ class Board(QGraphicsView):
         self.junctions.sync_visibility()
         self.regions.update_flags();self.overview.sync()
         if not self.link_hover_enabled():self.set_hover_connection(None)
-        self.window.update_zoom_display();self.history.changed()
+        self.window.update_zoom_display();self.history.changed();self.power_flow.sync()
 
     def wheelEvent(self,event):
         pixel=event.pixelDelta();angle=event.angleDelta()
@@ -1107,6 +1115,7 @@ class Board(QGraphicsView):
             center=self.mapToScene(self.viewport().rect().center());self.setSceneRect(extent);self.centerOn(center)
         self.overview.invalidate()
         if not partial:self.overview.sync()
+        self.power_flow.sync()
 
 class Editor(QDialog):
     def __init__(self, window, name):

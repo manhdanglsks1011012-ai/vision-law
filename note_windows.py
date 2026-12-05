@@ -218,7 +218,7 @@ class DocumentDesk:
         return None,None
     @smooth_sheet
     def open(self,document,new_window=False):
-        self.resize();self.area.show();self.area.raise_()
+        self.resize();self.area.show();self.area.raise_();self.window.board.power_flow.sync()
         group,tabs=self.locate(document)
         if group is None:
             group=self.new_group() if new_window or self.current not in self.groups else self.current
@@ -236,7 +236,7 @@ class DocumentDesk:
     @smooth_sheet
     def board(self):
         self.area.hide();self.current=None;self.window.current_document=None
-        self.touch(None);self.window.board.setFocus()
+        self.touch(None);self.window.board.setFocus();self.window.board.power_flow.sync()
     def detach(self,document):
         group=self.new_group();self.move_document(document,group.left);self.open(document)
     def move_document(self,document,target,cleanup=True):

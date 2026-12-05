@@ -1,4 +1,4 @@
-"""Demand-driven pipe animation: static board costs no animation wakeups."""
+"""Visibility-driven pipe animation; pause when its movement cannot be seen."""
 from PyQt6.QtCore import QObject,QEvent
 from PyQt6.QtWidgets import QApplication
 from PyQt6 import sip
@@ -16,8 +16,10 @@ class PowerFlow(QObject):
         b=self.board
         return (b.isVisible() and b.window.isActiveWindow() and not b.window.isMinimized()
                 and not (hasattr(b.window,'desk') and b.window.desk.area.isVisible())
-                and not getattr(b.overview,'active',False) and self.target() is not None)
+                and not getattr(b.overview,'active',False) and b.transform().m11()>=.30
+                and bool(b.edges or b.junctions.items))
     def sync(self,*_):
+        self.board.flow_timer.setInterval(200 if self.board.transform().m11()<.5 else 125)
         if self.allowed():
             if not self.board.flow_timer.isActive():self.board.flow_timer.start()
         else:self.board.flow_timer.stop()

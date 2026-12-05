@@ -87,7 +87,7 @@ class Pipe(QGraphicsPathItem):
         super().setData(key,value)
         self._text_rect_cache={};self._bounds_cache=None
     def setPath(self,path):
-        self._flow_cache=None
+        self._flow_cache=None;self._arrow_segments=None
         self._text_rect_cache={};self._bounds_cache=None
         super().setPath(path)
         self._text_rect_cache={};self._bounds_cache=None
@@ -157,22 +157,15 @@ class Pipe(QGraphicsPathItem):
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
         scale=max(.01,abs(painter.worldTransform().m11()))
         step=max(65,length/256,24/scale if scale<.5 else 0)
-        controller=getattr(self.board,'power_flow',None)
-        phase=self.board.flow_phase if controller is None or controller.target() is self else 0
-        key=(step,phase)
+        phase=self.board.flow_phase
+        visible=None
+        if hasattr(self.board,'viewport'):
+            visible=self.board.mapToScene(self.board.viewport().rect()).boundingRect().adjusted(-12,-12,12,12)
+        key=(step,phase,visible)
         cache=getattr(self,'_flow_cache',None)
         if cache is None or cache[0]!=key:
-            lines=[]
-            for i in range(max(1,int(length/step))):
-                distance=(i*step+phase)%length
-                point=path.pointAtPercent(path.percentAtLength(distance))
-                before=path.pointAtPercent(path.percentAtLength(max(0,distance-1)))
-                after=path.pointAtPercent(path.percentAtLength(min(length,distance+1)))
-                angle=math.atan2(after.y()-before.y(),after.x()-before.x())
-                for offset in (-0.65,0.65):
-                    end=QPointF(point.x()-5*math.cos(angle+offset),point.y()-5*math.sin(angle+offset))
-                    lines.append(QLineF(point,end))
-            self._flow_cache=(key,lines)
+            from flow_geometry import arrow_lines
+            self._flow_cache=(key,arrow_lines(self,step,phase,visible))
         if self._flow_cache[1]:painter.drawLines(self._flow_cache[1])
 
         for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:

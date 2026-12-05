@@ -1,2 +1,2 @@
-VERSION = '1.2.0-dev.11'
+VERSION = '1.2.0-dev.12'
 APP_ID = 'vision-law'
