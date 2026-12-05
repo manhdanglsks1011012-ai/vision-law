@@ -4,15 +4,52 @@ from PyQt6.QtGui import QPainterPath
 
 DIRECTIONS={'left':(-1,0),'right':(1,0),'top':(0,-1),'bottom':(0,1)}
 
-def note_path(board,a,b,source_name,target_name,source_side,target_side,gap=64):
+def frame_straight(board,a,b,source,target):
+    """Slide edge anchors within the shared span of facing card frames."""
+    def rect(endpoint):
+        if not endpoint or endpoint.get('kind')!='note':return None
+        card=board.cards.get(endpoint['note'])
+        return card.mapRectToScene(card.rect()) if card else None
+    ra,rb=rect(source),rect(target)
+    if ra is not None and rb is None:
+        result=frame_straight(board,b,a,target,source)
+        return result.toReversed() if result is not None else None
+    if rb is None:return None
+    sa=source.get('port') if source else None;sb=target.get('port')
+    if ra is None:
+        if not source or source.get('kind') not in ('edge','branch'):return None
+        if sb in ('left','right') and rb.top()<a.y()<rb.bottom() and ((sb=='left' and a.x()<rb.left()) or (sb=='right' and a.x()>rb.right())):
+            b=QPointF(rb.left() if sb=='left' else rb.right(),a.y())
+        elif sb in ('top','bottom') and rb.left()<a.x()<rb.right() and ((sb=='top' and a.y()<rb.top()) or (sb=='bottom' and a.y()>rb.bottom())):
+            b=QPointF(a.x(),rb.top() if sb=='top' else rb.bottom())
+        else:return None
+    elif (sa,sb) in (('right','left'),('left','right')):
+        if not (rb.left()>ra.right() if sa=='right' else ra.left()>rb.right()):return None
+        low,high=max(ra.top(),rb.top()),min(ra.bottom(),rb.bottom())
+        if high-low<=.001:return None
+        y=max(low,min(high,(a.y()+b.y())/2))
+        a=QPointF(ra.right() if sa=='right' else ra.left(),y);b=QPointF(rb.left() if sb=='left' else rb.right(),y)
+    elif (sa,sb) in (('bottom','top'),('top','bottom')):
+        if not (rb.top()>ra.bottom() if sa=='bottom' else ra.top()>rb.bottom()):return None
+        low,high=max(ra.left(),rb.left()),min(ra.right(),rb.right())
+        if high-low<=.001:return None
+        x=max(low,min(high,(a.x()+b.x())/2))
+        a=QPointF(x,ra.bottom() if sa=='bottom' else ra.top());b=QPointF(x,rb.top() if sb=='top' else rb.bottom())
+    else:return None
+    path=QPainterPath(a);path.lineTo(b);return path
+
+def note_path(board,a,b,source_name,target_name,source_side,target_side,gap=64,align_frames=True):
     source={'kind':'note','note':source_name,'port':source_side}
     target={'kind':'note','note':target_name,'port':target_side}
-    return branch_path(board,a,b,source,target,gap)
+    return branch_path(board,a,b,source,target,gap,align_frames)
 
-def branch_path(board,a,b,source,target,gap=64):
+def branch_path(board,a,b,source,target,gap=64,align_frames=True):
     def side(endpoint):return endpoint.get('port') if endpoint and endpoint.get('kind')=='note' else None
     first,last=side(source),side(target)
     if first and first==last:return board.pipe_path(a,b,first,last,gap)
+    if align_frames:
+        straight=frame_straight(board,a,b,source,target)
+        if straight is not None:return straight
     def clean(points):
         result=[]
         for p in points:

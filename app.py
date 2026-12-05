@@ -503,10 +503,11 @@ class Board(QGraphicsView):
         source_side=ports.get('source','right' if forward else 'left');target_side=ports.get('target','left' if forward else 'right')
         hit=self.port_at(position)
         if hit and hit[0]==pair[0 if endpoint=='source' else 1]:
+            cursor=self.cards[hit[0]].mapToScene(Card.PORTS[hit[1]])
             if endpoint=='source':source_side=hit[1]
             else:target_side=hit[1]
         from branch_routing import note_path
-        path=note_path(self,cursor if endpoint=='source' else start,end if endpoint=='source' else cursor,pair[0],pair[1],source_side,target_side,data.get('edge_styles',{}).get('\n'.join(pair),{}).get('route_gap',64))
+        path=note_path(self,cursor if endpoint=='source' else start,end if endpoint=='source' else cursor,pair[0],pair[1],source_side,target_side,data.get('edge_styles',{}).get('\n'.join(pair),{}).get('route_gap',64),align_frames=bool(hit and hit[0]==pair[0 if endpoint=='source' else 1]))
         if self.connection_preview is None:
             self.connection_preview=Pipe(path,style_for(self.window,pair[1])['color'],self)
             self.scene().addItem(self.connection_preview)
@@ -834,7 +835,8 @@ class Board(QGraphicsView):
                 path=branch_path(self,a,end,note_endpoint(self.connecting,self.source_port),junction) if end is not None else self.pipe_path(a,b,self.source_port)
             else:
                 from branch_routing import note_path
-                path=note_path(self,a,b,self.connecting,hit[0],self.source_port,hit[1]) if hit and self.connecting else self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
+                end=self.cards[hit[0]].mapToScene(Card.PORTS[hit[1]]) if hit else b
+                path=note_path(self,a,end,self.connecting,hit[0],self.source_port,hit[1]) if hit and self.connecting else self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
         self.connection_preview = self.scene().addPath(path,QPen(QColor('#c5a7ff'),2,Qt.PenStyle.DashLine))
         self.connection_preview.setZValue(-0.5)
 

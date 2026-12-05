@@ -107,3 +107,32 @@ class BranchRoutingTests(unittest.TestCase):
         preview=self.board.connection_preview.path()
         self.assertEqual(preview.elementCount(),4)
         for p,q in zip(self.points(preview),self.points(path)):self.assertLess((p-q).manhattanLength(),2)
+
+    def test_frame_overlap_matches_screenshot_and_switches_to_z_outside(self):
+        self.board.cards[self.c].setPos(500,-30);self.board.set_style(self.c,tier=6)
+        self.w.add_connection(self.a,self.c,'right','left')
+        pipe=self.board._edge_map[(self.a,self.c)];path=pipe.path()
+        self.assertEqual(path.elementCount(),2);self.assertEqual(path.elementAt(0).y,path.elementAt(1).y)
+        self.assertGreaterEqual(path.elementAt(0).y,0);self.assertLessEqual(path.elementAt(0).y,74)
+        self.assertEqual(path.elementAt(0).x,260);self.assertEqual(path.elementAt(1).x,500)
+        self.board.connecting=self.a;self.board.source_port='right'
+        start=self.board.cards[self.a].mapToScene(self.board.cards[self.a].PORTS['right']);end=self.board.cards[self.c].mapToScene(self.board.cards[self.c].PORTS['left'])
+        self.board.draw_connection_preview(start,end)
+        self.assertEqual(self.points(self.board.connection_preview.path()),self.points(path));self.board.cancel_connection()
+        self.board.cards[self.c].setPos(500,105);self.board.redraw_edges();self.assertEqual(self.board._edge_map[(self.a,self.c)].path().elementCount(),4)
+        self.board.cards[self.c].setPos(500,90);self.board.redraw_edges();self.assertEqual(self.board._edge_map[(self.a,self.c)].path().elementCount(),2)
+
+    def test_vertical_frame_overlap_and_reverse_direction(self):
+        self.board.cards[self.c].setPos(100,300);self.w.add_connection(self.a,self.c,'bottom','top')
+        path=self.board._edge_map[(self.a,self.c)].path();self.assertEqual(path.elementCount(),2)
+        self.assertEqual(path.elementAt(0).x,path.elementAt(1).x);self.assertTrue(100<=path.elementAt(0).x<=260)
+        self.w.add_connection(self.c,self.a,'top','bottom')
+        self.assertEqual(self.points(self.board._edge_map[(self.c,self.a)].path()),list(reversed(self.points(path))))
+        self.board.cards[self.c].setPos(300,300);self.board.redraw_edges();self.assertEqual(self.board._edge_map[(self.a,self.c)].path().elementCount(),4)
+
+    def test_junction_uses_frame_span_without_moving_junction(self):
+        self.board.cards[self.c].setPos(self.mid.x()+160,self.mid.y()-20)
+        target=note_endpoint(self.c,'left');end=self.board.junctions.point(target)
+        path=branch_path(self.board,self.mid,end,self.root,target)
+        self.assertEqual(path.elementCount(),2);self.assertEqual(path.elementAt(1).y,self.mid.y())
+        self.assertEqual(QPointF(path.elementAt(0).x,path.elementAt(0).y),self.mid)
