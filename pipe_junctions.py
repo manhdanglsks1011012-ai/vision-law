@@ -38,6 +38,7 @@ class PipeJunctions:
         else:item=self.items.get(endpoint['id'])
         return item is not None and not sip.isdeleted(item) and item.isVisible()
     def refresh(self,dirty_pairs=None,dirty_notes=None):
+        self.board._flow_revision=getattr(self.board,'_flow_revision',0)+1
         from collections import deque
         if dirty_pairs is None:self.edge_items={tuple(item.data(0)):item for item in self.board.edges}
         if not self.board.window.active_board:return

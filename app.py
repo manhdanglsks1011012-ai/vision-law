@@ -249,7 +249,7 @@ class Board(QGraphicsView):
         self.palette = None
         self.palette_name = None
         self.flow_timer = QTimer(self)
-        self.flow_timer.setInterval(125)
+        self.flow_timer.setInterval(40)
         self.flow_timer.timeout.connect(self.animate_pipes)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Repaint the canvas together while dragging nodes and rerouting edges.
@@ -313,7 +313,7 @@ class Board(QGraphicsView):
         self.hovered_connection=pair
         from PyQt6 import sip
         for item in self._hover_modified:
-            if not sip.isdeleted(item):item.setOpacity(1.);item.setZValue(getattr(item,'_base_z',item.zValue()))
+            if not sip.isdeleted(item):item.setOpacity(1.);item.setZValue(getattr(item,'_base_z',item.zValue()));item.update()
         self._hover_modified=set()
         if pair and not getattr(getattr(self,'overview',None),'active',False):
             visible=self.mapToScene(self.viewport().rect()).boundingRect()
@@ -325,7 +325,7 @@ class Board(QGraphicsView):
                 if opacity!=1.:item.setOpacity(opacity);self._hover_modified.add(item)
         if pair:
             edge=self._edge_map.get(pair)
-            if edge and not sip.isdeleted(edge):edge.setZValue(-.25);self._hover_modified.add(edge)
+            if edge and not sip.isdeleted(edge):edge.setZValue(-.25);edge.update();self._hover_modified.add(edge)
         self.viewport().update()
         if hasattr(self,'power_flow'):self.power_flow.sync()
 
@@ -509,6 +509,7 @@ class Board(QGraphicsView):
             self.connection_preview.setPath(path)
 
     def mousePressEvent(self,event):
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
         if event.button()==Qt.MouseButton.LeftButton and event.modifiers()&Qt.KeyboardModifier.ControlModifier and not self.view_only and isinstance(self.itemAt(event.position().toPoint()),Card):
             super().mousePressEvent(event);return
         if self.regions.press(event):return
@@ -734,18 +735,11 @@ class Board(QGraphicsView):
 
     def animate_pipes(self):
         if not self.power_flow.allowed():self.flow_timer.stop();return
-        if __import__('time').monotonic()<getattr(self,'_camera_busy_until',0):return
+        if __import__('time').monotonic()<getattr(self,'_camera_busy_until',0) or self.scene().mouseGrabberItem() is not None or self.connecting or self.rewiring:return
         self.flow_phase=(self.flow_phase+self.flow_timer.interval()*.045)%100000
-        from PyQt6.QtGui import QRegion
-        region=QRegion();visible=self.mapToScene(self.viewport().rect()).boundingRect();padding=max(12,9*self.transform().m11())
-        for item in self.scene().items(visible):
-            if isinstance(item,Pipe) and item.isVisible():
-                for polygon in item.path().toSubpathPolygons(self.viewportTransform()):
-                    for a,b in zip(polygon,list(polygon)[1:]):
-                        rect=QRectF(a,b).normalized().adjusted(-padding,-padding,padding,padding).toAlignedRect().intersected(self.viewport().rect())
-                        if not rect.isEmpty():region|=QRegion(rect)
-        # Invalidate only the pipe strips; do not ask the scene to repaint every card.
-        if not region.isEmpty():self.viewport().update(region)
+        self.setViewportUpdateMode(self.ViewportUpdateMode.MinimalViewportUpdate)
+        for item,strips in self.power_flow.visible_pipes():
+            for strip in strips:item.arrows.update(strip)
 
     def update_palette_position(self):
         if self.palette and self.palette_name in self.cards:
@@ -950,7 +944,12 @@ class Board(QGraphicsView):
         step = 32
         while step*self.transform().m11()<16:step*=2
         from PyQt6.QtGui import QPolygonF
-        points=QPolygonF([QPointF(x,y) for x in range(int(rect.left())//step*step,int(rect.right())+step,step) for y in range(int(rect.top())//step*step,int(rect.bottom())+step,step)])
+        key=(step,int(rect.left())//step,int(rect.top())//step,int(rect.right())//step,int(rect.bottom())//step)
+        cached=getattr(self,'_grid_points',None)
+        if cached is None or cached[0]!=key:
+            points=QPolygonF([QPointF(x,y) for x in range(key[1]*step,(key[3]+1)*step,step) for y in range(key[2]*step,(key[4]+1)*step,step)])
+            self._grid_points=(key,points)
+        else:points=cached[1]
         if points:painter.drawPoints(points)
 
     def scrollContentsBy(self,dx,dy):
@@ -1042,6 +1041,7 @@ class Board(QGraphicsView):
         return super().event(event)
 
     def redraw_edges(self,geometry_only=False):
+        self._flow_revision=getattr(self,'_flow_revision',0)+1
         if geometry_only and not self._dirty_cards:return
         topology=tuple(self.window.connections);dirty=self._dirty_cards;self._dirty_cards=set()
         partial=bool(geometry_only and dirty and self._edge_topology==topology and len(self._edge_map)==len(self.edges))

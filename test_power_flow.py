@@ -1,6 +1,6 @@
 import tempfile,unittest
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtTest import QTest
+from PyQt6.QtTest import QTest,QSignalSpy
 from app import Window
 from storage import Vault
 from branch_graph import note_endpoint,edge_endpoint
@@ -28,6 +28,20 @@ class PowerFlowTests(unittest.TestCase):
         b=self.board;self.w.set_board_view_only(False);b.junctions.commit(edge_endpoint((self.a,self.b)),note_endpoint(self.c,'top'));self.w.set_board_view_only(True);b.set_zoom(.4)
         identity=b.junctions.data()['branch_links'][0]['id'];b.junctions.highlight(identity)
         self.assertTrue(b.flow_timer.isActive());b.junctions.highlight(None);self.assertTrue(b.flow_timer.isActive())
+    def test_full_original_cadence_and_cached_pipe_bodies(self):
+        from unittest.mock import patch
+        b=self.board;b.set_zoom(.4);b._camera_busy_until=0;QTest.qWait(200)
+        self.assertEqual(b.flow_timer.interval(),40)
+        spy=QSignalSpy(b.flow_timer.timeout);edge=b.edges[0]
+        self.assertEqual(edge.cacheMode(),edge.CacheMode.DeviceCoordinateCache)
+        with patch.object(edge,'paint',wraps=edge.paint) as body:
+            phase=b.flow_phase;QTest.qWait(240)
+            self.assertGreaterEqual(len(spy),4);self.assertNotEqual(phase,b.flow_phase)
+            self.assertLessEqual(body.call_count,1)
+        self.assertEqual(edge.arrows.shape().elementCount(),0)
+        before=b.power_flow.visible_key
+        edge.setPath(edge.path().translated(20,0));b.power_flow.visible_pipes()
+        self.assertNotEqual(before,b.power_flow.visible_key)
     def test_hidden_and_minimized_stop_timer(self):
         b=self.board;b.set_hover_connection((self.a,self.b));b.hide();self.app.processEvents();self.assertFalse(b.flow_timer.isActive())
         b.show();self.w.showMinimized();self.app.processEvents();self.assertFalse(b.flow_timer.isActive())

@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 from PyQt6.QtCore import Qt, QPointF, QLineF
 from PyQt6.QtGui import QColor, QPen, QPainterPath, QFont, QFontMetricsF, QPolygonF
-from PyQt6.QtWidgets import QGraphicsPathItem
+from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsItem
 
 OLD_TIER_COLORS=['#ad8aff','#61b5ff','#49d4c6','#87cf74','#ddce69','#f5b469','#ed8f79','#e98bc0','#ac9de8','#9ba9ba']
 PREVIOUS_TIER_COLORS=['#f06464','#f39452','#e7b94f','#e4d66a','#e58abb','#b18aff','#6aabf5','#5acbd0','#86bc83','#9ba0a8']
@@ -61,6 +61,17 @@ def geometry_property(name):
         self.__dict__['_'+name]=value;self._text_rect_cache={};self._bounds_cache=None
     return property(get,set)
 
+class PipeArrows(QGraphicsItem):
+    """Separate moving layer; the pipe body can stay in Qt's raster cache."""
+    def __init__(self,pipe):
+        super().__init__(pipe);self.pipe=pipe
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    def boundingRect(self):return self.pipe.path().boundingRect().adjusted(-7,-7,7,7)
+    def shape(self):return QPainterPath()  # Never intercept ports, labels or pipe picking.
+    def paint(self,painter,option,widget=None):
+        if getattr(getattr(self.pipe.board,'overview',None),'active',False):return
+        self.pipe.paint_arrows(painter)
+
 class Pipe(QGraphicsPathItem):
     label=geometry_property('label');note=geometry_property('note');target_side=geometry_property('target_side');label_slot=geometry_property('label_slot')
     def __init__(self,path,color,board,label='',note='',target_side=None):
@@ -72,6 +83,7 @@ class Pipe(QGraphicsPathItem):
         self.setAcceptHoverEvents(True)
         self.setPen(QPen(self.color,10,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
         self.setZValue(-1)
+        self.arrows=PipeArrows(self)
     def hoverEnterEvent(self,event):
         if hasattr(self.board,'set_hover_connection'):self.board.set_hover_connection(self.data(0))
         super().hoverEnterEvent(event)
@@ -87,6 +99,8 @@ class Pipe(QGraphicsPathItem):
         super().setData(key,value)
         self._text_rect_cache={};self._bounds_cache=None
     def setPath(self,path):
+        if hasattr(self,'arrows'):self.arrows.prepareGeometryChange()
+        if hasattr(self,'board'):self.board._flow_revision=getattr(self.board,'_flow_revision',0)+1
         self._flow_cache=None;self._arrow_segments=None
         self._text_rect_cache={};self._bounds_cache=None
         super().setPath(path)
@@ -152,6 +166,20 @@ class Pipe(QGraphicsPathItem):
         painter.setPen(QPen(self.color.darker(260),11,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.darker(140),7,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.lighter(120),1)); painter.drawPath(path)
+        for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:
+            if not content:continue
+            endpoint=path.pointAtPercent(1)
+            anchor=QPointF(max(rect.left(),min(rect.right(),endpoint.x())),max(rect.top(),min(rect.bottom(),endpoint.y())))
+            leader=QColor(self.color);leader.setAlpha(135);painter.setPen(QPen(leader,1,Qt.PenStyle.DotLine));painter.drawLine(anchor,endpoint)
+            painter.setPen(QPen(self.color,1))
+            painter.setBrush(QColor('#25232d'))
+            painter.drawRoundedRect(rect,5,5)
+            painter.setFont(QFont('Sans Serif',9));painter.setPen(self.color.lighter(140))
+            text=QFontMetricsF(painter.font()).elidedText(content,Qt.TextElideMode.ElideRight,rect.width()-16)
+            painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,text)
+
+    def paint_arrows(self,painter):
+        path=self.path()
         length=path.length()
         if length < 1: return
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
@@ -167,15 +195,3 @@ class Pipe(QGraphicsPathItem):
             from flow_geometry import arrow_lines
             self._flow_cache=(key,arrow_lines(self,step,phase,visible))
         if self._flow_cache[1]:painter.drawLines(self._flow_cache[1])
-
-        for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:
-            if not content:continue
-            endpoint=path.pointAtPercent(1)
-            anchor=QPointF(max(rect.left(),min(rect.right(),endpoint.x())),max(rect.top(),min(rect.bottom(),endpoint.y())))
-            leader=QColor(self.color);leader.setAlpha(135);painter.setPen(QPen(leader,1,Qt.PenStyle.DotLine));painter.drawLine(anchor,endpoint)
-            painter.setPen(QPen(self.color,1))
-            painter.setBrush(QColor('#25232d'))
-            painter.drawRoundedRect(rect,5,5)
-            painter.setFont(QFont('Sans Serif',9));painter.setPen(self.color.lighter(140))
-            text=QFontMetricsF(painter.font()).elidedText(content,Qt.TextElideMode.ElideRight,rect.width()-16)
-            painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,text)
