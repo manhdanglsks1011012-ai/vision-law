@@ -1397,6 +1397,7 @@ class Window(QMainWindow):
         side.addLayout(tools)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Tìm ghi chú…')
+        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         side.addWidget(self.search)
         self.type_filter=QComboBox();self.type_filter.addItems(['Tất cả tệp','Chỉ ghi chú','Chỉ bảng'])
