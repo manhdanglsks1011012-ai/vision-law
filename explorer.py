@@ -12,6 +12,9 @@ BOARD = NOTE + 2
 class ExplorerItem(QTreeWidgetItem):
     def data(self,column,role):
         if column==0 and role==Qt.ItemDataRole.ToolTipRole:
+            if super().data(0,NOTE) is not None or super().data(0,BOARD) is not None:
+                from html import escape
+                return '<qt>'+escape(self.text(0))+'</qt>'
             folder=super().data(0,FOLDER)
             if folder is not None:
                 from html import escape
