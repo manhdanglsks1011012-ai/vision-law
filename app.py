@@ -297,7 +297,7 @@ class Board(QGraphicsView):
         return nearest_pipe(self,position) or item
 
     def link_hover_enabled(self):
-        return bool(self.window.active_board) and (self.view_only or self.transform().m11()<.60-1e-9)
+        return bool(self.window.active_board)
 
     def hover_pipe_at(self,position):
         if not self.link_hover_enabled():

@@ -21,34 +21,36 @@ class EdgeHoverTests(unittest.TestCase):
                 self.assertEqual(w.boards.get(w.active_board),before);self.assertEqual(board.scene().selectedItems(),selection)
                 QTest.mouseMove(board.viewport(),QPoint(5,5));self.app.processEvents();self.assertIsNone(board.hovered_connection);self.assertTrue(all(card.opacity()==1 for card in board.cards.values()));self.assertTrue(all(e.opacity()==1 for e in board.edges))
                 w.set_board_view_only(True);board.set_hover_connection((a,b));self.assertEqual(board.hovered_connection,(a,b));self.assertFalse(board.connections_enabled())
-                w.set_board_view_only(False);board.set_zoom(1.0);board.set_hover_connection((a,b));self.assertIsNone(board.hovered_connection);self.assertTrue(all(card.opacity()==1 for card in board.cards.values()));self.assertTrue(all(e.opacity()==1 for e in board.edges))
+                w.set_board_view_only(False);board.set_zoom(1.0);board.set_hover_connection((a,b));self.assertEqual(board.hovered_connection,(a,b));self.assertLess(board.cards[c].opacity(),.5)
             finally:w.close()
 
-    def test_branches_only_highlight_in_view_mode_and_clear_on_exit(self):
+    def test_branches_highlight_in_both_modes_and_clear_on_exit(self):
         from branch_graph import edge_endpoint,note_endpoint
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);a,b,c=[v.create(n) for n in ('A','B','C')];w=Window(root);w.show()
             try:
                 board=w.board;w.add_connection(a,b,'right','left');board.junctions.commit(edge_endpoint((a,b)),note_endpoint(c,'top'));identity=board.junctions.data()['branch_links'][0]['id']
-                board.set_zoom(1.0);board.junctions.highlight(identity);self.assertFalse(getattr(board,'_branch_hover',False));self.assertTrue(all(card.opacity()==1 for card in board.cards.values()))
+                board.set_zoom(1.0);board.junctions.highlight(identity);self.assertTrue(board._branch_hover)
                 w.set_board_view_only(True);board.junctions.highlight(identity);self.assertTrue(board._branch_hover)
                 w.set_board_view_only(False);self.assertFalse(board._branch_hover);self.assertIsNone(board.hovered_connection);self.assertTrue(all(card.opacity()==1 for card in board.cards.values()));self.assertTrue(all(edge.opacity()==1 for edge in board.edges))
             finally:w.close()
 
-    def test_edit_mode_hover_below_sixty_percent_and_threshold_cleanup(self):
+    def test_hover_all_zooms_in_both_modes(self):
         from branch_graph import edge_endpoint,note_endpoint
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);a,b,c=[v.create(n) for n in ('A','B','C')];w=Window(root);w.show();board=w.board
             try:
                 w.add_connection(a,b);board.junctions.commit(edge_endpoint((a,b)),note_endpoint(c,'top'))
                 identity=board.junctions.data()['branch_links'][0]['id']
-                board.set_zoom(.59);self.assertFalse(board.view_only)
-                board.set_hover_connection((a,b));self.assertEqual(board.hovered_connection,(a,b));self.assertLess(board.cards[c].opacity(),.5)
-                board.set_zoom(.60);self.assertIsNone(board.hovered_connection);self.assertTrue(all(card.opacity()==1 for card in board.cards.values()))
-                board.junctions.highlight(identity);self.assertFalse(board._branch_hover)
-                board.set_zoom(.3);board.junctions.highlight(identity);self.assertTrue(board._branch_hover)
-                board.set_zoom(.60);self.assertFalse(board._branch_hover)
-                board.set_zoom(.599);edge=board._edge_map[(a,b)];board.hover_pipe_at(board.mapFromScene(edge.path().pointAtPercent(.3)))
+                for mode in (False,True):
+                    w.set_board_view_only(mode)
+                    for zoom in (.2,.59,.60,1.,1.5):
+                        board.set_zoom(zoom);board.set_hover_connection((a,b))
+                        self.assertEqual(board.hovered_connection,(a,b));self.assertLess(board.cards[c].opacity(),.5)
+                        board.set_hover_connection(None);self.assertTrue(all(card.opacity()==1 for card in board.cards.values()))
+                        board.junctions.highlight(identity);self.assertTrue(board._branch_hover)
+                        board.junctions.highlight(None);self.assertFalse(board._branch_hover)
+                board.set_zoom(1.0);edge=board._edge_map[(a,b)]
+                w.set_board_view_only(False);board.hover_pipe_at(board.mapFromScene(edge.path().pointAtPercent(.3)))
                 self.assertEqual(board.hovered_connection,(a,b))
-                w.set_board_view_only(True);board.set_zoom(1.5);board.set_hover_connection((a,b));self.assertEqual(board.hovered_connection,(a,b))
             finally:w.close()
