@@ -49,7 +49,7 @@ class EdgeInteractionTests(unittest.TestCase):
                 QTest.mouseClick(viewport,Qt.MouseButton.LeftButton,pos=end)
                 self.assertIsNone(board.connecting)
                 self.assertEqual(w.connections,[(a,b)])
-                self.assertEqual(board.edges[0].path().elementCount(),3)
+                self.assertEqual(board.edges[0].path().elementCount(),4)
                 mid=board.mapFromScene(board.edges[0].path().pointAtPercent(0.30))
                 QTest.mouseClick(viewport,Qt.MouseButton.LeftButton,pos=mid)
                 QTest.qWait(QApplication.doubleClickInterval()+40)

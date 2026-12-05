@@ -4,16 +4,10 @@ from PyQt6.QtGui import QPainterPath
 
 DIRECTIONS={'left':(-1,0),'right':(1,0),'top':(0,-1),'bottom':(0,1)}
 
-def prefers_z(board,source,target):
-    from card_visuals import style_for
-    endpoint=target if target and target.get('kind')=='note' else source
-    return bool(endpoint and endpoint.get('kind')=='note' and style_for(board.window,endpoint['note'])['tier']==10)
-
 def note_path(board,a,b,source_name,target_name,source_side,target_side,gap=64):
     source={'kind':'note','note':source_name,'port':source_side}
     target={'kind':'note','note':target_name,'port':target_side}
-    if prefers_z(board,source,target):return branch_path(board,a,b,source,target,gap)
-    return board.pipe_path(a,b,source_side,target_side,gap)
+    return branch_path(board,a,b,source,target,gap)
 
 def branch_path(board,a,b,source,target,gap=64):
     def side(endpoint):return endpoint.get('port') if endpoint and endpoint.get('kind')=='note' else None
@@ -45,12 +39,18 @@ def branch_path(board,a,b,source,target,gap=64):
         points=clean(points);result=QPainterPath(points[0])
         for p in points[1:]:result.lineTo(p)
         return result
-    # Prefer a true one-corner L, or a straight route only if port directions fit.
+    # Geometry and port direction, never tier/color, determine the route.
     candidates=([[a,b]] if abs(a.x()-b.x())<.001 or abs(a.y()-b.y())<.001 else [])
-    if prefers_z(board,source,target) and abs(a.x()-b.x())>.001 and abs(a.y()-b.y())>.001:
-        x=(a.x()+b.x())/2;y=(a.y()+b.y())/2
-        candidates.extend([[a,QPointF(x,a.y()),QPointF(x,b.y()),b],
-                           [a,QPointF(a.x(),y),QPointF(b.x(),y),b]])
+    x=(a.x()+b.x())/2;y=(a.y()+b.y())/2
+    candidates.extend([[a,QPointF(x,a.y()),QPointF(x,b.y()),b],
+                       [a,QPointF(a.x(),y),QPointF(b.x(),y),b]])
+    # A side port may require an outside rail even when endpoints share x/y.
+    # Keep three real segments instead of running down the card's border.
+    for rail in (min(a.x(),b.x())-gap,max(a.x(),b.x())+gap):
+        candidates.append([a,QPointF(rail,a.y()),QPointF(rail,b.y()),b])
+    for rail in (min(a.y(),b.y())-gap,max(a.y(),b.y())+gap):
+        candidates.append([a,QPointF(a.x(),rail),QPointF(b.x(),rail),b])
+    # Perpendicular note ports require L; a three-segment Z cannot respect both.
     candidates.extend([[a,QPointF(a.x(),b.y()),b],[a,QPointF(b.x(),a.y()),b]])
     for points in candidates:
         points=clean(points)

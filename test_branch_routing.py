@@ -29,7 +29,7 @@ class BranchRoutingTests(unittest.TestCase):
         self.board.cards[self.c].setPos(self.mid.x(),300);target=note_endpoint(self.c,'left');self.board.junctions.commit(self.root,target)
         link=self.board.junctions.data()['branch_links'][0];path=self.board.junctions.items[link['id']].path();self.check(path,'left');self.assertGreater(path.elementCount(),2)
         before=copy.deepcopy(self.board.junctions.data()['branch_links']);self.board.cards[self.c].setPos(self.mid.x()+160,300);self.board.redraw_edges()
-        path=self.board.junctions.items[link['id']].path();self.check(path,'left');self.assertEqual(path.elementCount(),3);self.assertEqual(self.board.junctions.data()['branch_links'],before)
+        path=self.board.junctions.items[link['id']].path();self.check(path,'left');self.assertEqual(path.elementCount(),4);self.assertEqual(self.board.junctions.data()['branch_links'],before)
         self.board.history.commit();self.assertTrue(self.board.history.step(-1));self.assertTrue(self.board.history.step(1))
     def test_all_ports_in_both_directions_and_junction_types(self):
         self.board.cards[self.c].setPos(self.mid.x(),300)
@@ -80,11 +80,30 @@ class BranchRoutingTests(unittest.TestCase):
         self.board.cancel_connection()
         self.board.cards[self.c].setPos(650,0);self.board.redraw_edges();self.assertEqual(self.board._edge_map[(self.a,self.c)].path().elementCount(),2)
 
-    def test_gray_keeps_same_port_u_and_non_gray_keeps_l(self):
+    def test_tier_changes_preserve_z_and_same_port_u(self):
         self.board.set_style(self.c,tier=10);self.board.cards[self.c].setPos(650,300)
         target=note_endpoint(self.c,'left');end=self.board.junctions.point(target)
         p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),4)
         self.board.set_style(self.c,tier=7)
-        p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),3)
+        p=branch_path(self.board,self.mid,end,self.root,target);self.assertEqual(p.elementCount(),4)
         self.board.set_style(self.c,tier=10);self.w.add_connection(self.a,self.c,'top','top')
         p=self.board._edge_map[(self.a,self.c)].path();self.assertLess(p.elementAt(1).y,min(p.elementAt(0).y,p.elementAt(3).y))
+
+    def test_screenshot_t6_left_port_left_of_junction_uses_outside_z(self):
+        self.board.set_style(self.c,tier=6)
+        self.board.cards[self.c].setPos(self.mid.x()-43,self.mid.y()+308)
+        target=note_endpoint(self.c,'left');self.board.junctions.commit(self.root,target)
+        link=self.board.junctions.data()['branch_links'][0];identity=link['id']
+        path=self.board.junctions.items[identity].path();self.check(path,'left')
+        self.assertEqual(path.elementCount(),4)
+        self.assertLess(path.elementAt(1).x,self.mid.x()-43)
+        self.assertEqual(path.elementAt(1).x,path.elementAt(2).x)
+        for tier in range(1,11):
+            self.board.set_style(self.c,tier=tier)
+            self.assertEqual(self.points(self.board.junctions.items[identity].path()),self.points(path))
+        self.board.junctions.pending=self.root;self.board.junctions.armed=True
+        self.board.set_zoom(1);self.app.processEvents()
+        self.board.junctions.update_preview(self.board.mapFromScene(self.board.junctions.point(target)))
+        preview=self.board.connection_preview.path()
+        self.assertEqual(preview.elementCount(),4)
+        for p,q in zip(self.points(preview),self.points(path)):self.assertLess((p-q).manhattanLength(),2)
