@@ -3,7 +3,7 @@ from PyQt6.QtCore import Qt,QRectF,QPointF
 from PyQt6.QtGui import QFont,QFontMetricsF,QColor
 
 def text_mode(scale):
-    return 'full' if scale>=.8 else 'summary' if scale>=.6 else 'title' if scale>=.2 else 'overview'
+    return 'full' if scale>=.7 else 'summary' if scale>=.6 else 'title' if scale>=.2 else 'overview'
 
 def draw_compact_text(painter,title,summary,scale):
     mode=text_mode(scale)
