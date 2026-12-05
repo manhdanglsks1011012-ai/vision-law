@@ -251,6 +251,7 @@ class PipeJunctions:
                 if isinstance(item,Card) or isinstance(owner,Pipe):
                     if opacity!=1:item.setOpacity(opacity);self.board._hover_modified.add(item)
         self.board._branch_hover=True;self.board._branch_names=names;self.board._branch_identity=identity;self.board.viewport().update()
+        self.board.power_flow.sync()
     def edit(self,identity):
         if self.board.view_only:return
         link=next((link for link in self.data().get('branch_links',[]) if link['id']==identity),None)

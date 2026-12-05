@@ -157,12 +157,14 @@ class Pipe(QGraphicsPathItem):
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
         scale=max(.01,abs(painter.worldTransform().m11()))
         step=max(65,length/256,24/scale if scale<.5 else 0)
-        key=(step,self.board.flow_phase)
+        controller=getattr(self.board,'power_flow',None)
+        phase=self.board.flow_phase if controller is None or controller.target() is self else 0
+        key=(step,phase)
         cache=getattr(self,'_flow_cache',None)
         if cache is None or cache[0]!=key:
             lines=[]
             for i in range(max(1,int(length/step))):
-                distance=(i*step+self.board.flow_phase)%length
+                distance=(i*step+phase)%length
                 point=path.pointAtPercent(path.percentAtLength(distance))
                 before=path.pointAtPercent(path.percentAtLength(max(0,distance-1)))
                 after=path.pointAtPercent(path.percentAtLength(min(length,distance+1)))

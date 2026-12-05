@@ -45,7 +45,9 @@ class VisualTests(unittest.TestCase):
                 pipe=w.board.edges[0]
                 self.assertEqual(pipe.color.name(),__import__('card_visuals').style_for(w,b)['color'])
                 self.assertEqual(pipe.path().pointAtPercent(0),w.board.cards[a].mapToScene(Card.PORTS['bottom']))
+                w.activateWindow();self.app.processEvents();w.set_board_view_only(True);w.board.set_hover_connection((a,b));w.board._camera_busy_until=0
                 phase=w.board.flow_phase;w.board.animate_pipes();self.assertGreater(w.board.flow_phase,phase)
+                w.set_board_view_only(False);w.board.show_palette(a)
                 w.board.cards[a].setPos(40,20);self.app.processEvents()
                 self.assertEqual(w.board.palette.pos(),w.board.cards[a].pos()+QPointF(-30,126))
                 w.list.relocate(a,'New.md')

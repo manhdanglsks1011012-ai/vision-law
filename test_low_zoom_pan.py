@@ -23,11 +23,11 @@ class LowZoomPanTests(unittest.TestCase):
         self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.assertEqual(before,{n:c.pos() for n,c in self.b.cards.items()});self.assertEqual(self.w.connections,edges)
         self.assertTrue(all(c.isVisible() for c in self.b.cards.values()))
-    def test_flow_pauses_during_low_zoom_pan_and_resumes_when_idle(self):
-        self.b.set_zoom(.4);self.pan();phase=self.b.flow_phase;self.b.animate_pipes();self.assertEqual(self.b.flow_phase,phase)
-        self.b._camera_busy_until=time.monotonic()-1;self.b.animate_pipes();self.assertNotEqual(self.b.flow_phase,phase)
-        self.b.set_zoom(.6);self.pan();phase=self.b.flow_phase;self.b.animate_pipes();self.assertNotEqual(self.b.flow_phase,phase)
-        self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+    def test_flow_only_animates_hover_and_pauses_during_pan(self):
+        self.b.set_zoom(.4);self.b.set_hover_connection((self.a,self.c));self.pan()
+        phase=self.b.flow_phase;self.b.animate_pipes();self.assertEqual(self.b.flow_phase,phase)
+        self.b.set_hover_connection((self.a,self.c));self.b._camera_busy_until=time.monotonic()-1;self.b.animate_pipes();self.assertNotEqual(self.b.flow_phase,phase)
+        self.b.set_hover_connection(None);phase=self.b.flow_phase;self.b.animate_pipes();self.assertEqual(self.b.flow_phase,phase);self.assertFalse(self.b.flow_timer.isActive())
     def test_object_drag_uses_full_redraw_and_does_not_lock_undo(self):
         self.b.set_zoom(.4);card=self.b.cards[self.a];start=self.b.mapFromScene(card.pos()+QPointF(100,60))
         QTest.mousePress(self.b.viewport(),Qt.MouseButton.LeftButton,pos=start);self.assertTrue(self.b.history.dragging())

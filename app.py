@@ -249,9 +249,8 @@ class Board(QGraphicsView):
         self.palette = None
         self.palette_name = None
         self.flow_timer = QTimer(self)
-        self.flow_timer.setInterval(40)
+        self.flow_timer.setInterval(80)
         self.flow_timer.timeout.connect(self.animate_pipes)
-        self.flow_timer.start()
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Repaint the canvas together while dragging nodes and rerouting edges.
         self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
@@ -281,6 +280,8 @@ class Board(QGraphicsView):
         self._hover_modified=set()
         from board_tiers import BoardTiers
         self.tiers=BoardTiers(self)
+        from power_flow import PowerFlow
+        self.power_flow=PowerFlow(self)
 
     def itemAt(self,position):
         item=super().itemAt(position)
@@ -326,6 +327,7 @@ class Board(QGraphicsView):
             edge=self._edge_map.get(pair)
             if edge and not sip.isdeleted(edge):edge.setZValue(-.25);self._hover_modified.add(edge)
         self.viewport().update()
+        if hasattr(self,'power_flow'):self.power_flow.sync()
 
     @property
     def view_only(self):
@@ -731,14 +733,11 @@ class Board(QGraphicsView):
         dialog.show()
 
     def animate_pipes(self):
-        if not self.isVisible() or not self.edges: return
-        if hasattr(self.window,'desk') and self.window.desk.area.isVisible():return
-        if self.transform().m11()<.5 and __import__('time').monotonic()<getattr(self,'_camera_busy_until',0):return
-        self.flow_phase=(self.flow_phase+1.8)%100000
-        if len(self.cards)>=500 and self.transform().m11()<.15:return
-        visible=self.mapToScene(self.viewport().rect()).boundingRect()
-        for item in self.scene().items(visible):
-            if isinstance(item,Pipe):item.update()
+        if not self.power_flow.allowed():self.flow_timer.stop();return
+        if __import__('time').monotonic()<getattr(self,'_camera_busy_until',0):return
+        self.flow_phase=(self.flow_phase+3.6)%100000
+        item=self.power_flow.target()
+        if item is not None:item.update()
 
     def update_palette_position(self):
         if self.palette and self.palette_name in self.cards:
