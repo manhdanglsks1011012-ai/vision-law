@@ -78,6 +78,7 @@ class LinkEntry(QWidget):
         folder=Path(self.dossier.name).parent
         self.candidates=[];self.results.clear()
         for name in self.dossier.window.names:
+            if self.dossier.window.vault.is_locked(name):continue
             if name==self.dossier.name:continue
             parent=Path(name).parent
             if self.scope.currentIndex()==1 and parent!=folder:continue
@@ -199,7 +200,20 @@ class Dossier(Editor):
         self.refresh_relations()
         self.refresh_stack()
 
+    def apply_folder_lock(self):
+        locked = self.window.vault.is_locked(self.name)
+        for field in (self.title_field, self.summary_field, self.input):
+            field.setReadOnly(locked)
+        self.format_toolbar.setEnabled(not locked)
+        if locked:
+            self.autosave_timer.stop()
+            self.message.setText('Thư mục đã khóa · Chỉ đọc')
+        self.refresh_relations()
+
     def note_menu(self):
+        if self.window.vault.is_locked(self.name):
+            self.source_toggle.setChecked(True)
+            return
         menu=QMenu(self)
         read=menu.addAction('Chế độ đọc');read.setCheckable(True);read.setChecked(self.source_toggle.isChecked())
         read.triggered.connect(self.source_toggle.setChecked)
@@ -278,12 +292,13 @@ class Dossier(Editor):
         board=self.window.boards.get(self.board_id);names={c['id']:c['name'] for c in self.config('out')}
         for key,ids in board.get('edge_categories',{}).items():
             source,target=key.split('\n')
-            if self.window.vault.path(source).exists() and 'note:manual' in read_manifest(self.window.vault.read(source)[0]).get(target,{}):
+            if not self.window.vault.is_locked(source) and self.window.vault.path(source).exists() and 'note:manual' in read_manifest(self.window.vault.read(source)[0]).get(target,{}):
                 note_reference(self.window.vault,source,target,[names[i] for i in ids if i in names])
         self.window.boards.save()
         self.window.board.redraw_edges()
 
     def add_group(self,side):
+        if self.window.vault.is_locked(self.name):return
         name,ok=QInputDialog.getText(self,'Thêm danh mục','Tên loại quan hệ:')
         if ok and name.strip():
             if any(c['name'].casefold()==name.strip().casefold() for c in self.config(side)):
@@ -292,6 +307,7 @@ class Dossier(Editor):
             self.save_groups();self.refresh_all()
 
     def group_menu(self,side,group):
+        if self.window.vault.is_locked(self.name):return
         menu=QMenu(self)
         def rename():
             name,ok=QInputDialog.getText(self,'Đổi tên danh mục','Tên:',text=group['name'])
@@ -317,6 +333,7 @@ class Dossier(Editor):
         menu.exec(self.cursor().pos())
 
     def templates(self):
+        if self.window.vault.is_locked(self.name):return
         menu=QMenu(self)
         def save():
             name,ok=QInputDialog.getText(self,'Lưu mẫu','Tên mẫu:')
@@ -335,6 +352,7 @@ class Dossier(Editor):
         menu.exec(self.cursor().pos())
 
     def add_relation(self,side,group_id,other):
+        if self.window.vault.is_locked(self.name):return
         try:
             pair=(self.name,other) if side=='out' else (other,self.name)
             from portable_refs import note_reference
@@ -399,8 +417,10 @@ class Dossier(Editor):
         menu=QMenu(self)
         menu.addAction('Mở ghi chú',lambda:self.window.edit(record['other']))
         menu.addAction('Sao chép đường dẫn',lambda:self.window.copy_path(record['other']))
-        menu.addAction('Đưa liên kết lên bảng này',lambda:self.import_relation(record))
-        if not self.scope.currentIndex():
+        editable = not any(self.window.vault.is_locked(name) for name in record['pair'])
+        if editable:
+            menu.addAction('Đưa liên kết lên bảng này',lambda:self.import_relation(record))
+        if editable and not self.scope.currentIndex():
             menu.addAction('Phân loại quan hệ…',lambda:self.assign_group(side,record['other']))
             menu.addAction('Lý do liên kết / màu…',lambda:self.edit_relation(record))
             menu.addAction('Đến trên bảng',lambda:self.locate(record['other']))
@@ -412,6 +432,7 @@ class Dossier(Editor):
         self.window.add_connection(*record['pair']);self.refresh_all()
 
     def delete_relation(self,record):
+        if self.window.vault.is_locked(self.name):return
         choice=QMessageBox.question(self,'Xóa liên kết','Xóa dẫn chiếu này khỏi ghi chú và các bảng sử dụng nó?',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
         if choice!=QMessageBox.StandardButton.Yes:return
         if not self.window.flush_documents():return
@@ -435,11 +456,14 @@ class Dossier(Editor):
     def edit_relation(self,record):
         self.window.board.edit_connection(record['pair'])
         dialog=self.window.board.edge_editor
+        if dialog is None:return
         dialog.finished.connect(lambda _:self.refresh_all())
         dialog.raise_();dialog.activateWindow()
 
     def locate(self,other):
-        self.window.add_to_board([other]);self.window.board.centerOn(self.window.board.cards[other]);self.window.show_board_page()
+        self.window.add_to_board([other])
+        if other in self.window.board.cards:
+            self.window.board.centerOn(self.window.board.cards[other]);self.window.show_board_page()
 
     def set_categories(self,pair,category_ids):
         board=self.window.boards.get(self.board_id);ensure_categories(board)
@@ -448,6 +472,7 @@ class Dossier(Editor):
         self.save_groups();self.refresh_all()
 
     def assign_group(self,side,other):
+        if self.window.vault.is_locked(self.name):return
         board=self.window.boards.get(self.board_id);ensure_categories(board)
         pair=(self.name,other) if side=='out' else (other,self.name)
         key='\n'.join(pair);chosen=board.get('edge_categories',{}).get(key,[])

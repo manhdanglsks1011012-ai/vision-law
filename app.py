@@ -15,7 +15,7 @@ from card_visuals import COLORS, META, details, with_details, style_for, Pipe, o
 from theme import apply_theme
 from explorer_state import stable_explorer
 from icons import icon
-from explorer import Explorer, ExplorerItem, BOARD
+from explorer import Explorer, ExplorerItem, BOARD, NOTE
 from preferences import Preferences, SettingsDialog, DEFAULT_KEYS
 
 class Card(QGraphicsRectItem):
@@ -23,7 +23,7 @@ class Card(QGraphicsRectItem):
         super().__init__(0, 0, 260, 104)
         self.board, self.name = board, name
         self.setFlags(self.GraphicsItemFlag.ItemIsMovable | self.GraphicsItemFlag.ItemIsSelectable | self.GraphicsItemFlag.ItemSendsGeometryChanges)
-        self.setFlag(self.GraphicsItemFlag.ItemIsMovable,not board.view_only)
+        self.setFlag(self.GraphicsItemFlag.ItemIsMovable,not board.view_only and not board.window.vault.is_locked(name))
         self.hover_port=None;self._hovered=False;self._dragging=False;self._preview_press=QPoint();self._preview_dragged=False;self._preview_started=0
         self.setAcceptHoverEvents(True)
         self.setCacheMode(self.CacheMode.DeviceCoordinateCache)
@@ -49,9 +49,15 @@ class Card(QGraphicsRectItem):
         return self._card_bounds
 
     def shape(self):
-        path=QPainterPath();path.setFillRule(Qt.FillRule.WindingFill);path.addRect(self.rect())
-        for point in self.PORTS.values(): path.addEllipse(point,18,18)
-        return path
+        rect = self.rect()
+        if getattr(self, '_shape_rect', None) != rect:
+            path = QPainterPath()
+            path.setFillRule(Qt.FillRule.WindingFill)
+            path.addRect(rect)
+            for point in self.PORTS.values():
+                path.addEllipse(point, 18, 18)
+            self._shape_rect, self._hit_shape = rect, path
+        return self._hit_shape
 
     def hoverEnterEvent(self,event):
         self._hovered=True;self.board.hovered_card=self.name;self.update();self.board.viewport().update()
@@ -70,14 +76,45 @@ class Card(QGraphicsRectItem):
         self.update();self.board.viewport().update()
         super().hoverLeaveEvent(event)
 
-    def paint(self, painter, option, widget=None):
+    def elided_card_text(self, text, font):
         from PyQt6.QtGui import QFontMetricsF
+
+        key = (text, font.toString())
+        cache = getattr(self, '_elided_text', None)
+        if cache is None:
+            cache = self._elided_text = {}
+        if key not in cache:
+            if len(cache) >= 4:
+                cache.clear()
+            cache[key] = QFontMetricsF(font).elidedText(text, Qt.TextElideMode.ElideRight, 228)
+        return cache[key]
+
+    def paint(self, painter, option, widget=None):
         style=style_for(self.board.window,self.name)
         color=QColor(style['color'])
         selected=self.isSelected();highlighted=self.name in (getattr(self.board,'hovered_connection',None) or ())
-        path=QPainterPath()
-        path.moveTo(10,0);path.lineTo(248,0);path.lineTo(260,12);path.lineTo(260,94)
-        path.lineTo(250,104);path.lineTo(0,104);path.lineTo(0,10);path.closeSubpath()
+        scale = abs(self.board.transform().m11())
+        if scale < .30:
+            # At low zoom, a one-pixel rectangular frame stays legible and
+            # costs less to paint than all the details of the full card.
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            outline = color.lighter(150) if selected or highlighted or self._hovered else color
+            pen = QPen(outline, 1)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(QColor('#34313e') if self._hovered else QColor('#292832'))
+            painter.drawRect(self.rect())
+            from card_text import draw_compact_text
+            draw_compact_text(painter, self.title, self.summary, scale)
+            painter.restore()
+            return
+        path = getattr(self, '_outline', None)
+        if path is None:
+            path = QPainterPath()
+            path.moveTo(10,0);path.lineTo(248,0);path.lineTo(260,12);path.lineTo(260,94)
+            path.lineTo(250,104);path.lineTo(0,104);path.lineTo(0,10);path.closeSubpath()
+            self._outline = path
         if selected:
             painter.setPen(QPen(color.darker(210),8));painter.drawPath(path)
         if highlighted:
@@ -99,11 +136,11 @@ class Card(QGraphicsRectItem):
             painter.drawText(54,23,TIER_MODULES[style['tier']-1])
             painter.setFont(QFont('Sans Serif',10,QFont.Weight.DemiBold))
             painter.setPen(QColor('#f0edf5'))
-            title=QFontMetricsF(painter.font()).elidedText(self.title,Qt.TextElideMode.ElideRight,228)
+            title=self.elided_card_text(self.title, painter.font())
             painter.drawText(16,55,title)
             painter.setFont(QFont('Sans Serif',9))
             painter.setPen(QColor('#b8b2c0'))
-            summary=QFontMetricsF(painter.font()).elidedText(self.summary or 'Nhấp đúp để viết mô tả ngắn…',Qt.TextElideMode.ElideRight,228)
+            summary=self.elided_card_text(self.summary or 'Nhấp đúp để viết mô tả ngắn…', painter.font())
             painter.drawText(16,80,summary)
         else:draw_compact_text(painter,self.title,self.summary,scale)
         painter.setPen(QPen(color.darker(180),1))
@@ -122,13 +159,14 @@ class Card(QGraphicsRectItem):
         self._ctrl_selection=event.button()==Qt.MouseButton.LeftButton and self._snap_ctrl and not self.board.view_only
         self._ctrl_was_selected=self.isSelected()
         self._dragging=event.button()==Qt.MouseButton.LeftButton and not self.board.view_only
+        self._drag_start = self.pos() if self._dragging else None
         self.board._snap_card=self;self.board._snap_cache=None
         self._preview_press=event.screenPos()
         self._preview_started=__import__("time").monotonic()
         self._preview_dragged=False
         self.board.quick_preview.hide()
         port=next((key for key,point in self.PORTS.items() if (point-event.pos()).manhattanLength()<16),None)
-        if event.button() == Qt.MouseButton.LeftButton and port and self.board.connections_enabled() and not self._ctrl_selection:
+        if event.button() == Qt.MouseButton.LeftButton and port and not self.board.window.vault.is_locked(self.name) and self.board.connections_enabled() and not self._ctrl_selection:
             self.board.connecting = self.name
             self.board.source_port = port
             self.board.window.statusBar().showMessage('Kéo đến ghi chú khác để tạo đường nối riêng cho bảng')
@@ -154,6 +192,8 @@ class Card(QGraphicsRectItem):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        drag_start = self._drag_start
+        self._drag_start = None
         if self.board.connecting:
             source = self.board.connecting
             target = None
@@ -163,6 +203,7 @@ class Card(QGraphicsRectItem):
                 if isinstance(item, Card) and item.name != source:
                     target = item.name
                     break
+            if target and self.board.window.vault.is_locked(target):target=None
             source_port=self.board.source_port
             target_port=min(self.PORTS,key=lambda key:(self.board.cards[target].mapToScene(self.PORTS[key])-event.scenePos()).manhattanLength()) if target else None
             self.board.cancel_connection()
@@ -178,6 +219,10 @@ class Card(QGraphicsRectItem):
         if getattr(self,'_ctrl_selection',False) and moved<=3:
             self.setSelected(not self._ctrl_was_selected);event.accept();return
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and drag_start is not None and self.pos() != drag_start:
+            for item in self.scene().selectedItems():
+                if isinstance(item, Card):
+                    item.setSelected(False)
         if event.button()==Qt.MouseButton.LeftButton and moved>3:
             self.board.history.tim.stop();self.board.window.save_layout();self.board.history.commit();self.board.window.statusBar().showMessage('Đã di chuyển ghi chú · Ctrl+Z để hoàn tác',2500)
         if (event.button()==Qt.MouseButton.LeftButton
@@ -195,6 +240,8 @@ class Card(QGraphicsRectItem):
         event.accept()
 
     def itemChange(self, change, value):
+        if change == self.GraphicsItemChange.ItemPositionChange and self.scene() and self.board.window.vault and self.board.window.vault.is_locked(self.name):
+            return self.pos()
         if change==self.GraphicsItemChange.ItemPositionChange and self.scene() and getattr(self,'_dragging',False):
             value=self.board.snap_position(self,value,getattr(self,'_snap_ctrl',False))
         if change == self.GraphicsItemChange.ItemPositionHasChanged and self.scene():
@@ -216,6 +263,12 @@ class Card(QGraphicsRectItem):
         return super().itemChange(change, value)
 
 class Board(QGraphicsView):
+    def palette_at(self, position):
+        palette = self.palette
+        return palette is not None and palette.isVisible() and palette.contains(
+            palette.mapFromScene(self.mapToScene(position))
+        )
+
     def __init__(self, window):
         super().__init__()
         self.window = window
@@ -238,7 +291,7 @@ class Board(QGraphicsView):
         self.rewiring=None
         self.pipe_press=None
         self.port_press=None
-        self.port_hold_timer=QTimer(self);self.port_hold_timer.setSingleShot(True);self.port_hold_timer.setTimerType(Qt.TimerType.PreciseTimer);self.port_hold_timer.setInterval(3000)
+        self.port_hold_timer=QTimer(self);self.port_hold_timer.setSingleShot(True);self.port_hold_timer.setTimerType(Qt.TimerType.PreciseTimer);self.port_hold_timer.setInterval(1000)
         self.port_hold_timer.timeout.connect(self.long_press_port)
         from port_hold import PortHoldRing
         self.port_hold_ring=PortHoldRing(self)
@@ -268,11 +321,18 @@ class Board(QGraphicsView):
         self.history=BoardHistory(self)
         self._pan_restore_timer=QTimer(self);self._pan_restore_timer.setSingleShot(True);self._pan_restore_timer.setInterval(160)
         self._pan_restore_timer.timeout.connect(self.finish_camera_pan)
+        self._zoom_input_timer = QTimer(self)
+        self._zoom_input_timer.setSingleShot(True)
+        self._zoom_input_timer.setInterval(16)
+        self._zoom_input_timer.timeout.connect(self.apply_pending_zoom)
+        self._pending_zoom = None
         self.horizontalScrollBar().valueChanged.connect(self.camera_changed)
         self.verticalScrollBar().valueChanged.connect(self.camera_changed)
         self.grabGesture(Qt.GestureType.PinchGesture)
         from pipe_junctions import PipeJunctions
         self.junctions=PipeJunctions(self)
+        from pipe_preview import PipePreviewPanel
+        self.pipe_preview_panel = PipePreviewPanel(self)
         from open_notes_button import OpenNotesButton
         self.open_notes_button=OpenNotesButton(self)
         self.batch_moving=False
@@ -336,7 +396,7 @@ class Board(QGraphicsView):
 
     @property
     def view_only(self):
-        return bool(self.window.boards and self.window.active_board and self.window.boards.get(self.window.active_board).get('view_only',False))
+        return bool(self.window.boards and self.window.active_board and (self.window.board_file_locked() or self.window.boards.get(self.window.active_board).get('view_only',False)))
 
     def dragged_note(self,event):
         if self.view_only or not self.window.active_board:return None
@@ -344,7 +404,7 @@ class Board(QGraphicsView):
         if event.source() is not self.window.list or not event.mimeData().hasFormat(MIME):return None
         try:name=bytes(event.mimeData().data(MIME)).decode('utf-8')
         except UnicodeDecodeError:return None
-        return name if name in self.window.names and name.endswith('.md') else None
+        return name if name in self.window.names and name.endswith('.md') and not self.window.vault.is_locked(name) else None
 
     def clear_drop_preview(self):
         from PyQt6 import sip
@@ -436,11 +496,30 @@ class Board(QGraphicsView):
 
     def long_press_port(self):
         if not self.port_press:return
-        hit,_,_=self.port_press
-        self.port_press=None;self.pipe_press=None
-        self.start_connection(hit)
-        self.port_hold_ring.complete()
-        self.window.statusBar().showMessage('Đã chọn nối mới • Chọn dấu + ở ghi chú đích • Bấm nền hoặc Esc để hủy')
+        hit, _, position = self.port_press
+        self.port_press = None
+        self.choose_rewire_at({'kind':'note', 'note':hit[0], 'port':hit[1]}, position)
+
+    def choose_rewire_at(self, endpoint, position):
+        from branch_graph import describe
+
+        self.port_hold_ring.stop()
+        if not self.connections_enabled():
+            return
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addSection('Chọn đường liên kết cần chuyển')
+        if endpoint['kind'] == 'note':
+            for pair, side in self.attached_ports((endpoint['note'], endpoint['port'])):
+                label = ' → '.join(self.cards[name].title for name in pair)
+                menu.addAction(label, lambda checked=False, p=pair, s=side: self.begin_rewire(p, s))
+        junctions = self.junctions
+        links = junctions.data()
+        for identity, side in junctions.attached(endpoint):
+            link = junctions._branch_links[identity]
+            label = describe(links, link['source']) + ' → ' + describe(links, link['target'])
+            menu.addAction(label, lambda checked=False, i=identity, s=side: junctions.begin_rewire(endpoint, i, s))
+        menu.popup(self.viewport().mapToGlobal(position))
 
     def port_at(self,position):
         if not self.connections_enabled():return None
@@ -451,6 +530,7 @@ class Board(QGraphicsView):
         for card in self.scene().items(query):
             if not isinstance(card,Card):continue
             name=card.name
+            if self.window.vault.is_locked(name):continue
             for port,point in Card.PORTS.items():
                 pixel=self.mapFromScene(card.mapToScene(point))
                 delta=pixel-position
@@ -459,6 +539,7 @@ class Board(QGraphicsView):
         return best
 
     def begin_rewire(self,pair,endpoint):
+        if any(self.window.vault.is_locked(name) for name in pair):return
         if not self.connections_enabled():return
         self.port_hold_timer.stop();self.port_hold_ring.stop();self.port_press=None
         self.quick_preview.hide()
@@ -516,7 +597,14 @@ class Board(QGraphicsView):
             self.connection_preview.setPath(path)
 
     def mousePressEvent(self,event):
+        if self.pipe_preview_panel.contains_pointer(event.globalPosition().toPoint()):
+            event.accept()
+            return
+        self.pipe_preview_panel.hide()
         self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+        if self.palette_at(event.position().toPoint()):
+            super().mousePressEvent(event)
+            return
         if event.button()==Qt.MouseButton.LeftButton and event.modifiers()&Qt.KeyboardModifier.ControlModifier and not self.view_only and isinstance(self.itemAt(event.position().toPoint()),Card):
             super().mousePressEvent(event);return
         if self.regions.press(event):return
@@ -553,7 +641,7 @@ class Board(QGraphicsView):
                 self.port_press=(hit,attached[0],event.position().toPoint())
                 self.port_hold_timer.start()
                 self.port_hold_ring.start(hit,self.port_hold_timer.interval())
-                self.window.statusBar().showMessage('Giữ dấu + 3 giây để nối mới • Kéo nhanh để chuyển đầu ống')
+                self.window.statusBar().showMessage('Giữ dấu + 1 giây để chọn đường cần chuyển • Kéo nhanh để chuyển đầu ống')
                 event.accept();return
             item=self.itemAt(event.position().toPoint())
             if isinstance(item,Pipe):
@@ -587,6 +675,9 @@ class Board(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self,event):
+        if self.palette_at(event.position().toPoint()):
+            super().mouseDoubleClickEvent(event)
+            return
         junction=self.junctions.hit(event.position().toPoint())
         if junction and junction['kind']!='note':event.accept();return
         if self.view_only and not isinstance(self.itemAt(event.position().toPoint()),Card):event.accept();return
@@ -645,6 +736,13 @@ class Board(QGraphicsView):
         if pair in self.window.connections:self.edit_connection(pair)
 
     def mouseMoveEvent(self,event):
+        panel = self.pipe_preview_panel
+        if panel.isVisible():
+            item = self.itemAt(event.position().toPoint())
+            if getattr(item, 'owner', item) is panel.pipe:
+                panel.dismiss.stop()
+            else:
+                panel.leave_later()
         if self.regions.move(event):return
         if self.junctions.move(event):return
         blank_start=getattr(self,'_blank_click_position',None)
@@ -674,6 +772,9 @@ class Board(QGraphicsView):
         if not event.buttons():self.hover_pipe_at(event.position().toPoint())
 
     def mouseReleaseEvent(self,event):
+        if self.palette is not None and self.scene().mouseGrabberItem() is self.palette:
+            super().mouseReleaseEvent(event)
+            return
         if self.regions.release(event):return
         if self.junctions.release(event):return
         if event.button()==Qt.MouseButton.LeftButton:
@@ -698,6 +799,7 @@ class Board(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def edit_connection(self,pair):
+        if any(self.window.vault.is_locked(name) for name in pair):return
         if self.view_only:return
         if self.edge_editor:
             self.edge_editor.close()
@@ -755,6 +857,7 @@ class Board(QGraphicsView):
             if self.quick_preview.isVisible():self.quick_preview.reposition()
 
     def set_style(self,name,tier=None,color=None):
+        if self.window.board_file_locked() or self.window.vault.is_locked(name):return
         data=self.window.boards.get(self.window.active_board)
         style=data.setdefault('styles',{}).setdefault(name,style_for(self.window,name))
         if tier is not None:
@@ -876,6 +979,9 @@ class Board(QGraphicsView):
         super().keyPressEvent(event)
 
     def contextMenuEvent(self,event):
+        if self.palette_at(event.pos()):
+            super().contextMenuEvent(event)
+            return
         from board_selection import context as selection_context
         if selection_context(self,event):return
         if self.regions.context(event):return
@@ -935,7 +1041,7 @@ class Board(QGraphicsView):
         # Keep indexed scene items for interaction, but avoid traversing every
         # individual item to paint a zoomed-out overview.
         painter=QPainter(self.viewport());painter.fillRect(event.rect(),self.backgroundBrush())
-        painter.setWorldTransform(self.viewportTransform());rect=self.mapToScene(self.viewport().rect()).boundingRect()
+        painter.setWorldTransform(self.viewportTransform());rect=self.mapToScene(event.rect()).boundingRect()
         self.drawBackground(painter,rect)
         from PyQt6 import sip
         if self.drop_preview is not None and not sip.isdeleted(self.drop_preview):
@@ -947,7 +1053,7 @@ class Board(QGraphicsView):
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)
         if hasattr(self,"regions"):self.regions.paint(painter)
-        if hasattr(self,"overview"):self.overview.paint(painter)
+        if hasattr(self,"overview"):self.overview.paint(painter, rect)
         painter.setPen(QPen(QColor('#343136'), 1))
         if not self.window.prefs.get("grid", True):
             return
@@ -968,11 +1074,16 @@ class Board(QGraphicsView):
         # FullViewportUpdate disables that fast path. Keep full redraws for
         # moving/rerouting scene objects, and restore after camera motion ends.
         if timer is not None:
-            if self.transform().m11()<.5 and not self.history.dragging():
+            can_scroll_pixels = (
+                not self.history.dragging()
+                and not getattr(self, '_zooming', False)
+                and not self.pipe_preview_panel.isVisible()
+            )
+            if can_scroll_pixels:
                 self.setViewportUpdateMode(self.ViewportUpdateMode.MinimalViewportUpdate);timer.start()
             else:self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
         super().scrollContentsBy(dx,dy)
-        # The low-zoom pixel-scroll path also moves viewport child widgets.
+        # The pixel-scroll path also moves viewport child widgets.
         # Restore the screen-space anchor after Qt has finished scrolling.
         button=getattr(self,'open_notes_button',None)
         if button is not None:button.place()
@@ -982,6 +1093,8 @@ class Board(QGraphicsView):
         self.viewport().update()
 
     def camera_changed(self,*_):
+        if getattr(self, '_zooming', False):
+            return
         self._camera_busy_until=__import__('time').monotonic()+.14
         if getattr(self,'hovered_connection',None) or getattr(self,'_branch_hover',False):self.set_hover_connection(None)
         if hasattr(self,"regions"):
@@ -990,25 +1103,51 @@ class Board(QGraphicsView):
         self.history.changed()
         if self.window.boards and not self.history.restoring:self.window.layout_timer.start()
 
+    def queue_zoom(self, factor, anchor):
+        scale = self._pending_zoom[0] if self._pending_zoom else self.transform().m11()
+        self._pending_zoom = (max(.01, min(3.0, scale * factor)), anchor)
+        if not self._zoom_input_timer.isActive():
+            self._zoom_input_timer.start()
+
+    def apply_pending_zoom(self):
+        if self._pending_zoom is not None:
+            self.set_zoom(*self._pending_zoom)
+
     def set_zoom(self,scale,anchor=None):
+        self._zoom_input_timer.stop()
+        self._pending_zoom = None
         scale=max(0.01,min(3.0,scale))
         if anchor is None:anchor=self.viewport().rect().center()
         before=self.mapToScene(anchor)
         self.setTransformationAnchor(self.ViewportAnchor.NoAnchor)
-        self.scale(scale/self.transform().m11(),scale/self.transform().m11())
-        after=self.mapToScene(anchor)
-        self.translate(after.x()-before.x(),after.y()-before.y())
-        if not self.connections_enabled():self.cancel_connection()
-        self.junctions.sync_visibility()
-        self.regions.update_flags();self.overview.sync()
-        if not self.link_hover_enabled():self.set_hover_connection(None)
-        self.window.update_zoom_display();self.history.changed();self.power_flow.sync()
+        self._zooming = True
+        self._pan_restore_timer.stop()
+        self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+        try:
+            factor = scale / self.transform().m11()
+            self.scale(factor, factor)
+            after = self.mapToScene(anchor)
+            self.translate(after.x() - before.x(), after.y() - before.y())
+        finally:
+            self._zooming = False
+        if not self.connections_enabled() and (
+            self.connecting or self.rewiring or self.port_press or self.pipe_press
+            or self.junctions.pending or self.connection_preview is not None
+        ):
+            self.cancel_connection()
+        self.camera_changed()
+        self.window.update_zoom_display()
+        self.power_flow.sync()
 
     def wheelEvent(self,event):
+        if self.pipe_preview_panel.contains_pointer(event.globalPosition().toPoint()):
+            event.accept()
+            return
+        self.pipe_preview_panel.hide()
         pixel=event.pixelDelta();angle=event.angleDelta()
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             delta=pixel.y() if not pixel.isNull() else angle.y()
-            self.set_zoom(self.transform().m11()*pow(1.0012,delta*0.45),event.position().toPoint())
+            self.queue_zoom(pow(1.0012,delta*0.45),event.position().toPoint())
         else:
             dx=pixel.x() if not pixel.isNull() else angle.x()/2
             dy=pixel.y() if not pixel.isNull() else angle.y()/2
@@ -1022,15 +1161,22 @@ class Board(QGraphicsView):
 
     def viewportEvent(self,event):
         from PyQt6.QtCore import QEvent
-        if event.type()==QEvent.Type.ToolTip and hasattr(self,'junctions'):
+        if event.type()==QEvent.Type.ToolTip and hasattr(self,'pipe_preview_panel'):
+            if self.pipe_preview_panel.contains_pointer(event.globalPos()):
+                return True
             from PyQt6.QtWidgets import QToolTip
             item=self.itemAt(event.pos());item=getattr(item,'owner',item)
             if isinstance(item,Pipe):
                 from html import escape
-                from pipe_preview import pipe_preview
-                text=('<qt>'+escape(item.note).replace('\n','<br>')+'</qt>') if item.note and item.note_rect().contains(self.mapToScene(event.pos())) else pipe_preview(self,item)
+                if not (item.note and item.note_rect().contains(self.mapToScene(event.pos()))):
+                    QToolTip.hideText()
+                    self.pipe_preview_panel.show_pipe(item, event.pos())
+                    return True
+                self.pipe_preview_panel.hide()
+                text=('<qt>'+escape(item.note).replace('\n','<br>')+'</qt>')
                 QToolTip.showText(event.globalPos(),text,self.viewport());return True
-        if event.type()==QEvent.Type.Leave and hasattr(self,'junctions'):
+        if event.type()==QEvent.Type.Leave and hasattr(self,'pipe_preview_panel'):
+            self.pipe_preview_panel.leave_later()
             self.set_hover_connection(None);self._branch_hover=False
         from PyQt6.QtCore import QEvent
         if event.type()==QEvent.Type.NativeGesture:
@@ -1046,7 +1192,7 @@ class Board(QGraphicsView):
             if gesture:
                 if gesture.changeFlags() & gesture.ChangeFlag.ScaleFactorChanged:
                     factor=gesture.scaleFactor()/max(gesture.lastScaleFactor(),0.001)
-                    self.set_zoom(self.transform().m11()*pow(factor,0.45))
+                    self.queue_zoom(pow(factor,0.45),self.viewport().rect().center())
                 event.accept();return True
         return super().event(event)
 
@@ -1281,7 +1427,7 @@ class Editor(QDialog):
                     saved=self._save_body_with_current_name()
                     self.message.setText('Đã lưu nội dung · tên sẽ cập nhật khi bạn kết thúc nhập' if saved else 'Chưa lưu được nội dung · bản nháp vẫn được giữ trong cửa sổ')
                     return False
-                self.window.vault.validate_name(title)
+                self.window.vault.validate_name(title, allow_final_dot=True)
                 if len((title+'.md').encode('utf-8'))>255:raise ValueError('Tên ghi chú quá dài')
                 from note_rename import relocate
                 return relocate(self.window,self.name,str(Path(self.name).with_name(title+'.md')),self)
@@ -1302,6 +1448,8 @@ class Editor(QDialog):
 
     def _save_content(self,show_errors=True,title_override=None):
         self.autosave_timer.stop()
+        if self.window.vault.is_locked(self.name):
+            return self.input.toPlainText() == self.saved_source and self.title_field.text() == self.card_title and self.summary_field.text() == self.card_summary
         try:
             current,current_revision=self.window.vault.read(self.name)
             current_core,current_references=split_references(current)
@@ -1338,13 +1486,47 @@ class Editor(QDialog):
         self.autosave_timer.stop()
         dirty=self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary
         if dirty and self.window.prefs.get('autosave',True):
-            if not self.save():event.ignore();return
+            if not self.save():
+                self.close_with_recovery(event)
+                return
         if self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary:
             choice = QMessageBox.question(self, 'Nội dung chưa lưu', 'Lưu thay đổi trước khi đóng?', QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
-            if choice == QMessageBox.StandardButton.Cancel or (choice == QMessageBox.StandardButton.Save and not self.save()):
+            if choice == QMessageBox.StandardButton.Save and not self.save():
+                self.close_with_recovery(event)
+                return
+            if choice == QMessageBox.StandardButton.Cancel:
                 event.ignore()
                 return
         event.accept()
+
+    def close_with_recovery(self, event):
+        from runtime import retain_closed_draft
+
+        event.ignore()
+        dialog = QMessageBox(QMessageBox.Icon.Warning, 'Chưa lưu được ghi chú',
+            'Bạn có thể thử lưu lại hoặc đóng và giữ bản nháp để khôi phục khi mở lại Vision Law.',
+            parent=self)
+        retry = dialog.addButton('Thử lưu lại', QMessageBox.ButtonRole.ActionRole)
+        keep = dialog.addButton('Giữ bản nháp và đóng', QMessageBox.ButtonRole.AcceptRole)
+        back = dialog.addButton('Quay lại chỉnh sửa', QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(back)
+        while True:
+            dialog.exec()
+            choice = dialog.clickedButton()
+            if choice is retry:
+                if not self.save():
+                    continue
+            elif choice is keep:
+                try:
+                    retain_closed_draft(self.window, self)
+                except (OSError, ValueError, KeyError) as error:
+                    QMessageBox.warning(self, 'Chưa lưu được bản nháp',
+                        f'Cửa sổ vẫn mở. Hãy sao chép nội dung trước khi đóng.\n{error}')
+                    return
+            else:
+                return
+            event.accept()
+            return
 
 class Window(QMainWindow):
     def __init__(self, root=None):
@@ -1379,7 +1561,7 @@ class Window(QMainWindow):
         logo=QPushButton();logo.setIcon(QIcon(str(Path(__file__).parent/'assets/vision-law.svg')))
         logo.setIconSize(QSize(28,28));logo.setFixedSize(36,36);logo.setToolTip('Vision law · Đổi vault')
         logo.clicked.connect(self.vault_menu);rail.addWidget(logo)
-        for symbol, tip, action in [('folder', 'Đổi vault', self.vault_menu), ('search', 'Tìm ghi chú', lambda: self.search.setFocus()), ('note', 'Tạo ghi chú', self.create), ('board', 'Xem toàn cảnh', self.fit)]:
+        for symbol, tip, action in [('folder', 'Đổi vault', self.vault_menu), ('search', 'Tìm ghi chú', self.focus_note_search), ('note', 'Tạo ghi chú', self.create), ('board', 'Xem toàn cảnh', self.fit)]:
             rail.addWidget(self.icon_button(symbol, tip, action))
         rail.addStretch()
         self.sidebar_rail_toggle=self.icon_button('sidebar','Ẩn/hiện cột thư mục',self.toggle_sidebar)
@@ -1396,18 +1578,34 @@ class Window(QMainWindow):
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(10, 10, 10, 10)
         tools = QHBoxLayout()
-        for symbol, tip, action in [('note', 'Tạo ghi chú', self.create), ('folder-plus', 'Tạo thư mục', self.create_folder), ('refresh', 'Tải lại từ đĩa', self.reload), ('collapse', 'Thu gọn thư mục', lambda: self.list.collapseAll())]:
+        tools.setSpacing(3)
+        for symbol, tip, action in [('note', 'Tạo ghi chú', self.create), ('folder-plus', 'Tạo thư mục', self.create_folder), ('refresh', 'Tải lại từ đĩa', self.reload), ('collapse', 'Thu gọn hoặc mở lại thư mục theo cấp', lambda: self.list.collapse_folder_level()), ('lock', 'Khóa hoặc mở khóa thư mục đang chọn', lambda: self.list.toggle_selected_folder_lock())]:
             tools.addWidget(self.icon_button(symbol, tip, action))
         sort=QPushButton('↕');sort.setToolTip('Sắp xếp theo tên / chỉnh sửa / ngày tạo');sort.clicked.connect(lambda:self.list.sort_menu());tools.addWidget(sort)
+        self.search_toggle = self.icon_button('search', 'Thu gọn hoặc hiện mục tìm ghi chú', self.toggle_note_search)
+        self.search_toggle.setCheckable(True)
+        self.search_toggle.setChecked(self.prefs.get('sidebar_search_visible', True))
+        tools.addWidget(self.search_toggle)
         tools.addStretch()
         side.addLayout(tools)
+        self.search_controls = QWidget()
+        search_layout = QVBoxLayout(self.search_controls)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        search_layout.setSpacing(4)
         self.search = QLineEdit()
         self.search.setPlaceholderText('Tìm ghi chú…')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
-        side.addWidget(self.search)
+        search_layout.addWidget(self.search)
         self.type_filter=QComboBox();self.type_filter.addItems(['Tất cả tệp','Chỉ ghi chú','Chỉ bảng'])
-        self.type_filter.currentIndexChanged.connect(self.change_type_filter);side.addWidget(self.type_filter)
+        self.type_filter.currentIndexChanged.connect(self.change_type_filter)
+        search_layout.addWidget(self.type_filter)
+        from folder_scope import FolderScope
+        self.folder_filter = FolderScope()
+        self.folder_filter.scopeChanged.connect(self.change_folder_filter)
+        search_layout.addWidget(self.folder_filter)
+        side.addWidget(self.search_controls)
+        self.search_controls.setVisible(self.search_toggle.isChecked())
         self.list = Explorer(self)
         side.addWidget(self.list)
         footer = QHBoxLayout()
@@ -1493,14 +1691,15 @@ class Window(QMainWindow):
             shortcut.setEnabled(False)
             shortcut.deleteLater()
         self.shortcuts = []
-        for key, callback in [('new', self.create), ('folder', self.create_folder), ('search', lambda: self.search.setFocus()), ('vault', self.vault_menu), ('settings', self.settings)]:
+        for key, callback in [('new', self.create), ('folder', self.create_folder), ('search', self.focus_note_search), ('vault', self.vault_menu), ('settings', self.settings)]:
             shortcut = QShortcut(QKeySequence(self.prefs.get('key_'+key, DEFAULT_KEYS[key])), self)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
 
-    def vault_pref_key(self, key):
+    def vault_pref_key(self, key, root=None):
         import hashlib
-        identity = hashlib.sha256(str(self.vault.root).encode()).hexdigest() if self.vault else 'none'
+        root = root if root is not None else self.vault.root if self.vault else None
+        identity = hashlib.sha256(str(root).encode()).hexdigest() if root is not None else 'none'
         return 'vaults/' + identity + '/' + key
 
     def vault_pref(self, key, default):
@@ -1508,6 +1707,74 @@ class Window(QMainWindow):
 
     def set_vault_pref(self, key, value):
         self.prefs.set(self.vault_pref_key(key), value)
+
+    def board_file_locked(self):
+        return bool(self.vault and self.boards and self.active_board and
+                    self.vault.is_locked(self.boards.relative_path(self.active_board)))
+
+    def refresh_folder_filter(self):
+        paths = {path: self.vault.is_locked(path) for path in self.folder_items}
+        for path, item in self.folder_items.items():
+            item.setIcon(0, icon('lock') if paths[path] else QIcon())
+        blocked = self.folder_filter.blockSignals(True)
+        try:
+            self.folder_filter.set_folders(paths, self.vault_pref('search_folders', []),
+                                           self.vault_pref('search_folder_mode', 'all'))
+        finally:
+            self.folder_filter.blockSignals(blocked)
+
+    def toggle_note_search(self):
+        visible = self.search_toggle.isChecked()
+        self.search_controls.setVisible(visible)
+        self.prefs.set('sidebar_search_visible', visible)
+        if visible:
+            self.search.setFocus()
+        else:
+            self.list.setFocus()
+
+    def focus_note_search(self):
+        if self.note_sidebar.isHidden():
+            self.toggle_sidebar()
+        self.search_toggle.setChecked(True)
+        self.toggle_note_search()
+
+    def toggle_folder_lock(self, folder):
+        vault = self.vault
+        if not vault or not folder:
+            self.statusBar().showMessage('Chọn một thư mục để khóa hoặc mở khóa', 4000)
+            return
+        if folder in vault.locked_folders:
+            vault.locked_folders.remove(folder)
+            vault._portable_contributions = None
+        elif vault.is_locked(folder):
+            self.statusBar().showMessage('Hãy mở khóa thư mục cha trước', 4000)
+            return
+        else:
+            for document in list(self.documents.values()):
+                if document.name.startswith(folder + '/') and (
+                    document.input.toPlainText() != document.saved_source or
+                    document.title_field.text() != document.card_title or
+                    document.summary_field.text() != document.card_summary
+                ):
+                    if not document.save():
+                        return
+            if not self.save_layout():
+                return
+            vault.locked_folders.add(folder)
+        self.set_vault_pref('locked_folders', sorted(vault.locked_folders))
+        self.board.cancel_connection()
+        self.board.placement.cancel()
+        self.board.show_palette(None)
+        for key in list(self.board.history.entries):
+            if key[0] == str(vault.root):
+                self.board.history.entries.pop(key)
+        self.board.history.activate()
+        self.sync_board_view_mode()
+        self.board.junctions.sync_visibility()
+        for document in self.documents.values():
+            document.apply_folder_lock()
+        self.refresh_folder_filter()
+        self.filter(self.search.text())
 
     def settings(self):
         SettingsDialog(self).exec()
@@ -1587,6 +1854,7 @@ class Window(QMainWindow):
                 self.board.history.tim.stop();self.board.history.commit()
             from test_profile import isolated_vault
             vault = Vault(isolated_vault(root))
+            vault.locked_folders = set(self.prefs.get(self.vault_pref_key('locked_folders', vault.root), []))
             from vault_lock import VaultLease
             if self._vault_lease is None or self._vault_lease.root!=vault.root:
                 new_lease=VaultLease(vault.root)
@@ -1670,6 +1938,7 @@ class Window(QMainWindow):
                     parent=folders[prefix]
                 item=ExplorerItem(parent,[Path(relative).stem]);item.setIcon(0,icon('board'));item.setData(0,BOARD,entry['id']);item.setToolTip(0,relative)
                 self.board_tree_items[entry['id']]=item
+            self.refresh_folder_filter()
             self.list.sortItems(0, Qt.SortOrder.AscendingOrder)
             expanded = self.vault_pref('expanded', [])
             for path, item in folders.items():
@@ -1687,6 +1956,7 @@ class Window(QMainWindow):
             QMessageBox.warning(self, 'Không mở được vault', str(error))
 
     def set_board_view_only(self,enabled):
+        if self.board_file_locked():return
         if not self.boards or not self.active_board:return
         self.boards.get(self.active_board)['view_only']=bool(enabled)
         self.board.cancel_connection();self.board.cancel_edge_click();self.board.clear_drop_preview();self.board._blank_click_count=0
@@ -1704,7 +1974,7 @@ class Window(QMainWindow):
         if not self.active_board:self.empty_board_page.raise_()
         for card in self.board.cards.values():
             if enabled:card._dragging=False
-            card.setFlag(card.GraphicsItemFlag.ItemIsMovable,not enabled)
+            card.setFlag(card.GraphicsItemFlag.ItemIsMovable,not enabled and not self.vault.is_locked(card.name))
 
     def refresh_links(self):
         self.sync_board_view_mode()
@@ -1716,6 +1986,7 @@ class Window(QMainWindow):
         self.statusBar().showMessage(f'{len(self.board.cards)} ghi chú trên bảng • {len(self.connections)} đường nối riêng • Bảng tự lưu')
 
     def save_layout(self):
+        if self.board_file_locked():return True
         if self.vault and self.boards and self.active_board:
             try:
                 data = self.boards.get(self.active_board)
@@ -1744,6 +2015,8 @@ class Window(QMainWindow):
         self.changing_tabs = False
 
     def show_board(self,identity):
+        self.board.apply_pending_zoom()
+        self.board.pipe_preview_panel.hide()
         self.board.history.tim.stop();self.board.history.commit()
         if not self.close_documents(): return
         self.layout_timer.stop()
@@ -1840,7 +2113,7 @@ class Window(QMainWindow):
         if not self.active_board or self.board.view_only:return
         count=len(self.board.cards);known=set(self.names);added=[]
         for name in names:
-            if name not in known or name in self.board.cards:continue
+            if name not in known or name in self.board.cards or self.vault.is_locked(name):continue
             self.boards.get(self.active_board).setdefault('styles',{}).setdefault(name,{'tier':10,'color':COLORS[9],'custom_color':False})
             card=Card(self.board,name,[(count%3)*310,(count//3)*180]);self.board.cards[name]=card;self.board.scene().addItem(card)
             self.board._dirty_cards.add(name);added.append(name);count+=1
@@ -1870,7 +2143,7 @@ class Window(QMainWindow):
         if not self.active_board or self.board.view_only:return
         from dossier import legacy_related
         records=legacy_related(self,name,'out')+legacy_related(self,name,'in')
-        records=list({tuple(r['pair']):r for r in records}.values())
+        records=list({tuple(r['pair']):r for r in records if not any(self.vault.is_locked(n) for n in r['pair'])}.values())
         dialog=QDialog(self);dialog.setWindowTitle('Chọn liên kết của '+Path(name).stem);dialog.resize(540,400)
         layout=QVBoxLayout(dialog);layout.addWidget(QLabel('Chỉ các liên kết được chọn mới xuất hiện trên bảng này.'))
         listing=QListWidget();layout.addWidget(listing)
@@ -1886,6 +2159,7 @@ class Window(QMainWindow):
         button.clicked.connect(apply);dialog.exec()
 
     def add_connection(self,source,target,source_port=None,target_port=None):
+        if self.vault.is_locked(source) or self.vault.is_locked(target):return
         if not self.active_board or self.board.view_only:return
         self.board.history.commit()
         if not self.save_layout(): return
@@ -1899,6 +2173,7 @@ class Window(QMainWindow):
         except Exception as error: QMessageBox.warning(self,'Không lưu được đường nối',str(error))
 
     def remove_connection(self,pair):
+        if any(self.vault.is_locked(name) for name in pair):return
         if not self.active_board or self.board.view_only:return
         self.board.history.commit()
         data=self.boards.get(self.active_board)
@@ -2020,6 +2295,7 @@ class Window(QMainWindow):
                 self.raise_document(self.documents[name]);return
             from dossier import Dossier
             document=Dossier(self,name)
+            document.apply_folder_lock()
             self.documents[name]=document
             self.document_order.append(name)
             self.raise_document(document)
@@ -2029,39 +2305,73 @@ class Window(QMainWindow):
     def focus(self, name):
         if name not in self.board.cards:
             self.add_to_board([name])
-        card = self.board.cards[name]
+        card = self.board.cards.get(name)
+        if card is None:
+            self.edit(name)
+            return
         self.board.centerOn(card)
         self.board.scene().clearSelection()
         card.setSelected(True)
         self.edit(name)
 
+    def change_folder_filter(self):
+        if self.vault:
+            self.set_vault_pref('search_folders', list(self.folder_filter.scopes))
+            self.set_vault_pref('search_folder_mode', self.folder_filter.mode)
+        self.filter(self.search.text(), preserve_expansion=True)
+
     def change_type_filter(self,index):
         if self.vault:self.set_vault_pref('type_filter',index)
         self.filter(self.search.text())
 
-    def filter(self, query):
-        self.list.rebuilding = True
-        def visit(item):
-            if item.childCount():
-                visible = [visit(item.child(i)) for i in range(item.childCount())]
-                show = any(visible)
-                if query and show: item.setExpanded(True)
-            else:
-                name = item.data(0, Qt.ItemDataRole.UserRole) or (self.boards.relative_path(item.data(0,BOARD)) if item.data(0,BOARD) else item.text(0))
-                kind=self.type_filter.currentIndex()
-                folder=item.data(0,Qt.ItemDataRole.UserRole+1) is not None
-                show=query.casefold() in name.casefold() and (kind==0 or (kind==1 and bool(item.data(0,Qt.ItemDataRole.UserRole))) or (kind==2 and bool(item.data(0,BOARD))))
-                if folder and kind:show=False
-            item.setHidden(not show)
-            return show
-        root = self.list.invisibleRootItem()
-        for i in range(root.childCount()):
-            visit(root.child(i))
-        if not query:
-            expanded = self.vault_pref('expanded', [])
-            for path, item in getattr(self, 'folder_items', {}).items():
-                item.setExpanded(path in expanded)
-        self.list.rebuilding = False
+    def filter(self, query, *, preserve_expansion=False):
+        tree = self.list
+        kind = self.type_filter.currentIndex()
+        folded_query = query.casefold()
+        scope = self.folder_filter.scopes
+        mode = self.folder_filter.mode
+        previous_rebuilding = tree.rebuilding
+        updates, animated = tree.updatesEnabled(), tree.isAnimated()
+        tree.rebuilding = True
+        tree.setUpdatesEnabled(False)
+        tree.setAnimated(False)
+        try:
+            def visit(item):
+                if item.childCount():
+                    show = False
+                    for index in range(item.childCount()):
+                        show = visit(item.child(index)) or show
+                    if query and not preserve_expansion and show and not item.isExpanded():
+                        item.setExpanded(True)
+                else:
+                    note = item.data(0, NOTE)
+                    board = item.data(0, BOARD)
+                    name = note or (self.boards.relative_path(board) if board else item.text(0))
+                    folder = item.data(0, NOTE + 1)
+                    relative = folder if folder is not None else name
+                    in_scope = not scope or any(relative == folder or relative.startswith(folder + '/') for folder in scope)
+                    locked = bool(self.vault and self.vault.is_locked(relative))
+                    searchable = mode in ('all', 'custom') or (mode == 'locked' and locked) or (mode == 'unlocked' and not locked)
+                    show = in_scope and searchable and folded_query in name.casefold() and (
+                        kind == 0 or (kind == 1 and bool(note)) or (kind == 2 and bool(board))
+                    )
+                if item.isHidden() == show:
+                    item.setHidden(not show)
+                return show
+
+            root = tree.invisibleRootItem()
+            for index in range(root.childCount()):
+                visit(root.child(index))
+            if not query and not preserve_expansion:
+                expanded = set(self.vault_pref('expanded', []))
+                for path, item in self.folder_items.items():
+                    wanted = path in expanded
+                    if item.isExpanded() != wanted:
+                        item.setExpanded(wanted)
+        finally:
+            tree.rebuilding = previous_rebuilding
+            tree.setAnimated(animated)
+            tree.setUpdatesEnabled(updates)
 
     def restore_board_view(self):
         if not self.boards or not self.active_board:return

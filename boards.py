@@ -118,6 +118,7 @@ class Boards:
     def get(self,identity):return next(b for b in self.data['boards'] if b['id']==identity)
     def relative_path(self,identity):return self._files[identity]
     def allocate(self,name,folder=''):
+        self.vault.require_unlocked(folder)
         name=name.strip().removesuffix('.vlaw')
         self.vault.validate_name(name);parent=self.vault.folder_path(folder)
         candidate=parent/(name+'.vlaw');i=2
@@ -137,6 +138,7 @@ class Boards:
 
     def rename(self,identity,name):
         name=name.strip().removesuffix('.vlaw')
+        self.vault.require_unlocked(self._files[identity])
         self.vault.validate_name(name);old=self.vault.root/self._files[identity];new=old.with_name(name.strip()+'.vlaw')
         if new==old:return
         if new.exists():raise FileExistsError('Tệp bảng đã tồn tại')
@@ -150,6 +152,8 @@ class Boards:
     def save(self):
         planned=[]
         for board in self.data['boards']:
+            if board['id'] in self._files and self.vault.is_locked(self._files[board['id']]):
+                continue
             self.validate(board)
             identity=board['id']
             if identity not in self._files:

@@ -89,19 +89,28 @@ class JunctionTests(unittest.TestCase):
                 w.set_board_view_only(True);self.assertTrue(all(not marker.isVisible() for marker in j.markers));board.set_zoom(.5);self.assertIsNone(j.hit(board.viewport().rect().center()))
             finally:w.close()
 
-    def test_occupied_junction_hold_ring_adds_branch_without_rewiring(self):
+    def test_occupied_junction_hold_selects_branch_to_rewire(self):
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);a,b,c,d=[v.create(n) for n in ('A','B','C','D')];w=Window(root);w.show()
             try:
                 board=w.board
                 for name,pos in zip((a,b,c,d),[(0,0),(650,0),(100,350),(650,350)]):board.cards[name].setPos(*pos)
                 w.add_connection(a,b,'right','left');j=board.junctions;j.commit(edge_endpoint((a,b)),note_endpoint(c,'top'));w.fit();board.set_zoom(.8);self.app.processEvents()
-                before=copy.deepcopy(j.data()['branch_links'][0]);point=board.mapFromScene(j.point(edge_endpoint((a,b))))
-                QTest.mousePress(board.viewport(),Qt.MouseButton.LeftButton,pos=point);self.assertTrue(board.port_hold_ring.isVisible());QTest.qWait(3100)
-                self.assertTrue(j.armed);self.assertTrue(board.port_hold_ring.ready)
-                QTest.mouseRelease(board.viewport(),Qt.MouseButton.LeftButton,pos=point);target=board.mapFromScene(board.cards[d].mapToScene(Card.PORTS['top']));QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=target)
-                self.assertEqual(len(j.data()['branch_links']),2);self.assertEqual(j.data()['branch_links'][0],before);self.assertEqual(w.connections,[(a,b)])
-                point=board.mapFromScene(j.point(edge_endpoint((a,b))));QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=point);QTest.keyClick(board.viewport(),Qt.Key.Key_Escape);self.assertIsNone(j.pending)
+                endpoint=edge_endpoint((a,b));point=board.mapFromScene(j.point(endpoint))
+                identity=j.data()['branch_links'][0]['id']
+                QTest.mousePress(board.viewport(),Qt.MouseButton.LeftButton,pos=point)
+                self.assertTrue(board.port_hold_ring.isVisible())
+                QTest.qWait(1100)
+                menu=QApplication.activePopupWidget()
+                QTest.mouseRelease(menu,Qt.MouseButton.LeftButton,pos=menu.actionGeometry(menu.actions()[0]).center())
+                menu.actions()[1].trigger()
+                menu.close()
+                self.assertEqual(j.rewire,(identity,'source'))
+                target=note_endpoint(d,'top')
+                QTest.mouseClick(board.viewport(),Qt.MouseButton.LeftButton,pos=board.mapFromScene(j.point(target)))
+                self.assertEqual(len(j.data()['branch_links']),1)
+                self.assertEqual(j.data()['branch_links'][0]['source'],target)
+                self.assertEqual(w.connections,[(a,b)])
             finally:w.close()
 
     def test_note_end_of_branch_moves_to_another_port_and_cancels(self):

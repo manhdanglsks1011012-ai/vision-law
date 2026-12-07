@@ -1,4 +1,5 @@
 import unittest,tempfile
+from types import SimpleNamespace
 from PyQt6.QtCore import QPointF
 from PyQt6.QtWidgets import QApplication,QGraphicsScene
 from card_visuals import Pipe,orthogonal_path,stack_pipes_by_length
@@ -9,10 +10,10 @@ class PipeStackingTests(unittest.TestCase):
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
     def test_shorter_pipe_is_visible_and_hit_first_regardless_of_creation_order(self):
         for branch_short in (False,True):
-            scene=QGraphicsScene()
-            long=Pipe(orthogonal_path(QPointF(0,0),QPointF(600,100)),'red',None)
+            scene=QGraphicsScene();board=SimpleNamespace(_flow_revision=0)
+            long=Pipe(orthogonal_path(QPointF(0,0),QPointF(600,100)),'red',board)
             cls=BranchPipe if branch_short else Pipe
-            short=cls(orthogonal_path(QPointF(0,0),QPointF(200,0)),'blue',None)
+            short=cls(orthogonal_path(QPointF(0,0),QPointF(200,0)),'blue',board)
             scene.addItem(short);scene.addItem(long)
             stack_pipes_by_length([short,long])
             self.assertGreater(short.zValue(),long.zValue());self.assertLess(short.zValue(),-.5)

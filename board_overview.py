@@ -1,17 +1,16 @@
 """Batched overview rendering; scene items remain indexed and interactive."""
-from PyQt6.QtGui import QPen,QColor,QImage,QPainter
-from PyQt6.QtCore import QLineF,QPointF,QRectF,Qt
+from PyQt6.QtGui import QPen,QColor
+from PyQt6.QtCore import QLineF,QPointF,Qt
 import math
-from collections import OrderedDict
 from PyQt6.QtWidgets import QGraphicsItem
 from PyQt6 import sip
 from card_visuals import COLORS
 
 class BoardOverview:
-    def __init__(self,board):self.board=board;self.active=False;self.dirty=True;self.paths=None;self.counts=None;self.textures=OrderedDict();self.texture_bytes=0
+    def __init__(self,board):self.board=board;self.active=False;self.dirty=True;self.paths=None;self.counts=None
     def invalidate(self):self.dirty=True
     def sync(self):
-        b=self.board;active=len(b.cards)>=500 and b.transform().m11()<.15
+        b=self.board;active=len(b.cards)>=120 and b.transform().m11()<.20
         counts=(len(b.cards),len(b.edges),len(b.junctions.items))
         if active!=self.active or counts!=self.counts:
             for item in list(b.cards.values())+b.edges+list(b.junctions.items.values()):
@@ -39,39 +38,42 @@ class BoardOverview:
                     if horizontal:x,y=start,a.y;line=QLineF(start,a.y,end,a.y)
                     else:x,y=a.x,start;line=QLineF(a.x,start,a.x,end)
                     bucket(x,y)[1].setdefault(color,[]).append(line)
-        self.paths=(tiles,long_lines);self.dirty=False;self.textures.clear();self.texture_bytes=0
-    def texture(self,key,tile,bucket):
-        cache_key=(key,bucket)
-        if cache_key in self.textures:
-            self.textures.move_to_end(cache_key);return self.textures[cache_key]
-        x,y=key;world=QRectF(x*2048,y*2048,2048+260,2048+104)
-        image=QImage(max(1,math.ceil(world.width()*bucket)),max(1,math.ceil(world.height()*bucket)),QImage.Format.Format_ARGB32_Premultiplied);image.fill(0)
-        painter=QPainter(image);painter.scale(bucket,bucket);painter.translate(-world.left(),-world.top())
-        notes,pipes=tile
-        for color,lines in pipes.items():
-            pen=QPen(QColor(color),1);pen.setCosmetic(True);painter.setPen(pen);painter.drawLines(lines)
-        for color,rects in notes.items():
-            pen=QPen(QColor(color),1);pen.setCosmetic(True);painter.setPen(pen);painter.setBrush(QColor(color).darker(220));painter.drawRects(rects)
-        painter.end();value=(world,image);self.textures[cache_key]=value;self.texture_bytes+=image.sizeInBytes()
-        while self.texture_bytes>32*1024*1024 and len(self.textures)>1:
-            _,(_,old)=self.textures.popitem(last=False);self.texture_bytes-=old.sizeInBytes()
-        return value
+        self.paths = (tiles, long_lines)
+        self.dirty = False
 
-    def paint(self,painter):
+    def paint(self,painter,view=None):
         if not self.active or not self.board.window.active_board:return
         if self.dirty or self.paths is None:self.build()
         b=self.board;painter.save();painter.setRenderHint(painter.RenderHint.Antialiasing,False);hovered=b.hovered_connection
         if hovered or getattr(b,'_branch_hover',False):painter.setOpacity(.28)
-        tiles,long_lines=self.paths;view=b.mapToScene(b.viewport().rect()).boundingRect();size=2048
+        tiles,long_lines=self.paths
+        if view is None:view=b.mapToScene(b.viewport().rect()).boundingRect()
+        size=2048
         left,right=math.floor((view.left()-260)/size),math.floor(view.right()/size);top,bottom=math.floor((view.top()-104)/size),math.floor(view.bottom()/size)
         if (right-left+1)*(bottom-top+1)<=max(1,len(tiles))*2:
             visible=[((x,y),tiles[(x,y)]) for x in range(left,right+1) for y in range(top,bottom+1) if (x,y) in tiles]
         else:visible=[((x,y),tile) for (x,y),tile in tiles.items() if left<=x<=right and top<=y<=bottom]
-        for color,lines in long_lines.items():
-            pen=QPen(QColor(color),1);pen.setCosmetic(True);painter.setPen(pen);painter.drawLines(lines)
-        bucket=2**math.ceil(math.log2(max(.00001,abs(b.transform().m11()))))
-        for key,tile in visible:
-            world,image=self.texture(key,tile,bucket);painter.drawImage(world,image)
+        # Thin strokes can disappear when a raster tile is resized. Paint
+        # visible segments directly at screen scale, grouped by color.
+        lines_by_color = {color: list(lines) for color, lines in long_lines.items()}
+        rects_by_color = {}
+        for _, (notes, pipes) in visible:
+            for color, lines in pipes.items():
+                lines_by_color.setdefault(color, []).extend(lines)
+            for color, rects in notes.items():
+                rects_by_color.setdefault(color, []).extend(rects)
+        for color, lines in lines_by_color.items():
+            pen = QPen(QColor(color), 1)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.drawLines(lines)
+        for color, rects in rects_by_color.items():
+            pen = QPen(QColor(color), 1)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(QColor(color).darker(220))
+            painter.drawRects(rects)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setOpacity(1)
         hovered_card=b.cards.get(getattr(b,'hovered_card',None))
         if hovered_card is not None and hovered_card.isVisible() and getattr(hovered_card,'_hovered',False):

@@ -25,12 +25,46 @@ class BoardMultiSelectTests(unittest.TestCase):
     def test_ctrl_click_toggles_without_preview_or_connections(self):
         self.click(self.names[0]);self.click(self.names[1]);self.assertEqual(set(selected(self.b)),set(self.names[:2]));self.assertFalse(self.b.quick_preview.isVisible())
         self.click(self.names[0]);self.assertEqual(selected(self.b),[self.names[1]]);self.assertIsNone(self.b.connecting)
+    def test_palette_color_button_receives_click_above_connected_port(self):
+        from PyQt6.QtWidgets import QPushButton
+        from card_visuals import COLORS, style_for
+
+        source, target = self.names[:2]
+        self.b.centerOn(self.b.cards[source])
+        self.b.show_palette(source)
+        palette = self.b.palette
+        button = palette.widget().findChildren(QPushButton)[1]
+        self.app.processEvents()
+        center = button.mapTo(palette.widget(), button.rect().center())
+        scene_point = palette.mapToScene(QPointF(center))
+        card = self.b.cards[target]
+        card.setPos(scene_point - card.PORTS['left'])
+        point = self.b.mapFromScene(scene_point)
+        self.assertEqual(self.b.port_at(point), (target, 'left'))
+        QTest.mouseClick(self.b.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(style_for(self.w, source)['color'], COLORS[1])
+        self.assertIsNone(self.b.connecting)
+        self.assertIsNone(self.b.junctions.pending)
+
+    def test_single_mouse_drag_clears_selection(self):
+        name = self.names[0]
+        card = self.b.cards[name]
+        before = card.pos()
+        start = self.point(name)
+        end = start + QPoint(45, 30)
+        QTest.mousePress(self.b.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(self.b.viewport(), end, 30)
+        QTest.mouseRelease(self.b.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        self.assertNotEqual(card.pos(), before)
+        self.assertEqual(selected(self.b), [])
+
     def test_drag_group_and_delete_are_single_undo_steps(self):
         self.click(self.names[0]);self.click(self.names[1]);before={n:QPointF(c.pos()) for n,c in self.b.cards.items()}
         start=self.point(self.names[0]);end=start+QPoint(45,30)
         QTest.mousePress(self.b.viewport(),Qt.MouseButton.LeftButton,pos=start);QTest.mouseMove(self.b.viewport(),end,30);QTest.mouseRelease(self.b.viewport(),Qt.MouseButton.LeftButton,pos=end)
         delta=self.b.cards[self.names[0]].pos()-before[self.names[0]];self.assertGreater(delta.manhattanLength(),10)
         self.assertEqual(self.b.cards[self.names[1]].pos()-before[self.names[1]],delta);self.assertEqual(self.b.cards[self.names[2]].pos(),before[self.names[2]])
+        self.assertEqual(selected(self.b), [])
         QTest.keyClick(self.b,Qt.Key.Key_Z,Qt.KeyboardModifier.ControlModifier);self.assertEqual({n:c.pos() for n,c in self.b.cards.items()},before)
         self.click(self.names[0]);self.click(self.names[1]);QTest.keyClick(self.b,Qt.Key.Key_Delete)
         self.assertEqual(set(self.b.cards),{self.names[2]});self.assertTrue(all(self.v.path(n).exists() for n in self.names));self.assertEqual(self.w.connections,[])

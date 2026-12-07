@@ -40,3 +40,28 @@ class NoteFocusTests(unittest.TestCase):
                     self.assertTrue(field.hasFocus());self.assertEqual(field.textCursor().selectedText(),text[2:6])
                 self.assertEqual(doc.name,'New title.md')
             finally:w.close()
+
+    def test_read_position_and_selection_survive_tabs_minimize_and_board(self):
+        from PyQt6.QtTest import QTest
+        with tempfile.TemporaryDirectory() as root:
+            v=Vault(root);a=v.create('Long A');b=v.create('Long B')
+            for name in (a,b):
+                _,revision=v.read(name);v.save(name,'\n\n'.join('Paragraph '+str(i)+' '+('content '*20) for i in range(160)),revision)
+            w=Window(root);w.resize(1200,800);w.show();w.prefs.set('autosave',True)
+            try:
+                w.edit(a);doc=w.documents[a];w.edit(b);other=w.documents[b];group=w.desk.locate(doc)[0]
+                for reading in (False,True):
+                    group.left.setCurrentWidget(doc);doc.source_toggle.setChecked(reading);QTest.qWait(120)
+                    field=doc.preview if reading else doc.input
+                    field.setFocus();cursor=field.textCursor();cursor.setPosition(2);cursor.setPosition(8,QTextCursor.MoveMode.KeepAnchor);field.setTextCursor(cursor)
+                    field.scroll_sync.sync();field.verticalScrollBar().setValue(field.verticalScrollBar().maximum()//2);self.app.processEvents()
+                    expected=field.verticalScrollBar().value();self.assertGreater(expected,100)
+                    for action in ('tab','board','minimize'):
+                        if action=='tab':group.left.setCurrentWidget(other)
+                        elif action=='board':w.desk.board()
+                        else:w.desk.minimize(group)
+                        QTest.qWait(80)
+                        w.edit(a);QTest.qWait(150)
+                        self.assertLessEqual(abs(field.verticalScrollBar().value()-expected),2,(reading,action,expected,field.verticalScrollBar().value()))
+                        self.assertEqual((field.textCursor().position(),field.textCursor().anchor()),(8,2))
+            finally:w.close()

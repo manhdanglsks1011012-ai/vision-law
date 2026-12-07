@@ -25,11 +25,35 @@ class PipeInteractionTests(unittest.TestCase):
                 self.assertIs(board.itemAt(point),long);w.set_board_view_only(True)
                 QTest.mouseMove(board.viewport(),point,30);self.app.processEvents();self.assertEqual(board.hovered_connection,(a,c))
                 event=QHelpEvent(QEvent.Type.ToolTip,point,board.viewport().mapToGlobal(point))
-                with patch('PyQt6.QtWidgets.QToolTip.showText') as tooltip:
-                    self.app.sendEvent(board.viewport(),event)
-                    text=tooltip.call_args.args[1]
-                    self.assertIn('Từ',text);self.assertIn('Đến',text);self.assertIn('<b>A</b>',text);self.assertIn('<b>C</b>',text)
-                    self.assertIn(long.label,text);self.assertNotIn('.md',text)
+                self.app.sendEvent(board.viewport(),event)
+                panel = board.pipe_preview_panel
+                self.assertTrue(panel.isVisible())
+                from PyQt6.QtWidgets import QLabel, QToolButton
+                labels = [label.text() for label in panel.findChildren(QLabel)]
+                for label in ('Từ', 'Đến', 'A', 'C', long.label):
+                    self.assertIn(label, labels)
+                original_geometry = panel.geometry()
+                original_button = panel.findChildren(QToolButton,'openPipeNote')[0]
+                panel.show_pipe(long, point + QPointF(20, 15).toPoint())
+                self.assertEqual(panel.geometry(), original_geometry)
+                inside = panel.mapToGlobal(panel.rect().center())
+                with patch('pipe_preview.QCursor.pos', return_value=inside):
+                    panel.dismiss_if_outside()
+                    panel.show_pipe(short, point)
+                    self.assertTrue(panel.isVisible())
+                    self.assertEqual(panel.geometry(), original_geometry)
+                    self.assertIs(panel.findChildren(QToolButton,'openPipeNote')[0], original_button)
+                with patch.object(w,'edit') as edit:
+                    button = panel.findChildren(QToolButton,'openPipeNote')[0]
+                    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                    edit.assert_called_once_with(a)
+                self.app.sendEvent(board.viewport(),event)
+                button = panel.findChildren(QToolButton,'goPipeNote')[1]
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                self.assertTrue(board.cards[c].isSelected())
+                self.assertAlmostEqual(board.transform().m11(), .8)
+                center = board.mapToScene(board.viewport().rect().center())
+                self.assertLess((center - board.cards[c].sceneBoundingRect().center()).manhattanLength(), 5)
                 long.setPath(orthogonal_path(QPointF(130,0),QPointF(1430,0),'top','top',-64))
                 self.assertIs(board.itemAt(board.mapFromScene(QPointF(500,-64))),short)
             finally:w.close()

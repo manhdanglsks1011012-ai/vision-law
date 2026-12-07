@@ -28,7 +28,7 @@ class RenameAutosaveTests(unittest.TestCase):
             v=Vault(root);name=v.create('A');v.create('Existing');w=Window(root);w.prefs.set('autosave',True);w.edit(name);doc=w.documents[name]
             try:
                 with patch('app.QMessageBox.warning') as warning:
-                    for title in ('','Bẫy.','A/B','Existing'):
+                    for title in ('','.Bẫy','A/B','Existing'):
                         doc.title_field.setText(title);doc.input.setPlainText('Bản nháp '+title)
                         self.assertFalse(doc.save(automatic=True));self.assertEqual(doc.name,name)
                         self.assertEqual(doc.title_field.text(),title);self.assertIn('Bản nháp '+title,v.read(name)[0])

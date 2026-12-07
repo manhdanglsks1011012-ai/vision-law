@@ -8,21 +8,20 @@ from card_visuals import details
 from icons import icon
 
 class NoteOpenPicker(QDialog):
-    def __init__(self,window,names=None):
+    def __init__(self,window,names=None, *, board_search=False):
         super().__init__(window);self.window=window;self.setWindowTitle('Mở ghi chú');self.setModal(True)
+        self.board_search = board_search
         layout=QVBoxLayout(self);layout.setSpacing(10)
         self.search=QLineEdit();self.search.setPlaceholderText('Tìm ghi chú theo tiêu đề hoặc tên tệp…');self.search.setClearButtonEnabled(True);self.search.installEventFilter(self);layout.addWidget(self.search)
         row=QHBoxLayout();row.addWidget(QLabel('Thư mục'))
         self.folder=FolderCombo();self.folder.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon);self.folder.setMinimumContentsLength(12);self.folder.setMinimumWidth(80);self.folder.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
-        self.folder.addItem('Toàn bộ vault',None);self.folder.addItem('Gốc vault','')
-        for name in window.vault.folders():
-            self.folder.addItem(Path(name).name,name);self.folder.setItemData(self.folder.count()-1,name,Qt.ItemDataRole.ToolTipRole)
         row.addWidget(self.folder,1);self.recursive=QCheckBox('Gồm thư mục con');self.recursive.setChecked(True);row.addWidget(self.recursive);layout.addLayout(row)
         self.only_open=QCheckBox('Chỉ hiện ghi chú đang mở');layout.addWidget(self.only_open)
         self.listing=QTreeWidget();self.listing.setHeaderLabels(['Ghi chú','Thư mục','Trạng thái']);self.listing.setRootIsDecorated(False);self.listing.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection);self.listing.setTextElideMode(Qt.TextElideMode.ElideRight);self.listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         header=self.listing.header();header.setStretchLastSection(False);header.setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch);header.resizeSection(1,180);header.resizeSection(2,95)
         self.rows={};self.index={}
         for name in (window.names if names is None else names):
+            if not self.board_search and window.vault.is_locked(name):continue
             card=window.board.cards.get(name) if names is not None else None
             title,summary=(card.title,card.summary) if card else details(window.vault.read(name)[0],name)
             doc=window.documents.get(name)
@@ -31,6 +30,7 @@ class NoteOpenPicker(QDialog):
             item=PickerItem([title,folder or 'Gốc vault','Đang mở' if doc else '']);item.setIcon(0,icon('note'));item.setData(0,Qt.ItemDataRole.UserRole,name)
             for col in range(3):item.setToolTip(col,title+'\n'+name)
             self.listing.addTopLevelItem(item);self.rows[name]=item;self.index[name]=(title,folder,summary,bool(doc))
+        self.populate_folders()
         self.listing.setSortingEnabled(True);self.listing.sortItems(0,Qt.SortOrder.AscendingOrder);layout.addWidget(self.listing,1)
         self.info=QLabel();self.info.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(self.info)
         self.summary=QLabel();self.summary.setTextFormat(Qt.TextFormat.PlainText);self.summary.setWordWrap(True);self.summary.setMaximumHeight(55);self.summary.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed);layout.addWidget(self.summary)
@@ -39,6 +39,24 @@ class NoteOpenPicker(QDialog):
         self.search.textChanged.connect(self.apply_filters);self.folder.currentIndexChanged.connect(self.apply_filters);self.recursive.toggled.connect(self.apply_filters);self.only_open.toggled.connect(self.apply_filters)
         self.listing.currentItemChanged.connect(self.update_selection);self.listing.itemActivated.connect(lambda *_:self.accept());self.search.returnPressed.connect(self.accept)
         self.apply_filters();available=self.screen().availableGeometry();self.resize(min(760,available.width()-40),min(540,available.height()-60));self.search.setFocus()
+    def populate_folders(self):
+        self.folder.clear()
+        self.folder.addItem('Toàn bộ bảng' if self.board_search else 'Toàn bộ vault', None)
+        self.folder.addItem('Gốc vault', '')
+        if self.board_search:
+            folders = {
+                parent.as_posix()
+                for name in self.rows
+                for parent in Path(name).parents
+                if parent != Path('.')
+            }
+        else:
+            folders = {name for name in self.window.vault.folders()
+                       if not self.window.vault.is_locked(name)}
+        for name in sorted(folders, key=str.casefold):
+            self.folder.addItem(Path(name).name, name)
+            self.folder.setItemData(self.folder.count() - 1, name, Qt.ItemDataRole.ToolTipRole)
+
     def refresh_names(self,mapped):
         selected=self.selected_name();scope=self.folder.currentData()
         updated={}
@@ -51,9 +69,8 @@ class NoteOpenPicker(QDialog):
             for col in range(3):item.setToolTip(col,title+'\n'+name)
             updated[name]=(item,(title,folder,summary,opened))
         self.rows={name:value[0] for name,value in updated.items()};self.index={name:value[1] for name,value in updated.items()}
-        blocked=self.folder.blockSignals(True);self.folder.clear();self.folder.addItem('Toàn bộ vault',None);self.folder.addItem('Gốc vault','')
-        for name in self.window.vault.folders():
-            self.folder.addItem(Path(name).name,name);self.folder.setItemData(self.folder.count()-1,name,Qt.ItemDataRole.ToolTipRole)
+        blocked=self.folder.blockSignals(True)
+        self.populate_folders()
         if scope is not None:self.folder.setCurrentIndex(max(0,self.folder.findData(mapped(scope) if scope else '')))
         self.folder.blockSignals(blocked)
         if selected and mapped(selected) in self.rows:self.listing.setCurrentItem(self.rows[mapped(selected)])

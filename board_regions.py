@@ -62,12 +62,35 @@ class RegionFlag(QFrame):
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:self.manager.select_region(self.identity);event.accept();return
         super().mousePressEvent(event)
-    def refresh(self,region):
-        self.label.setText('⚑ Cấp '+str(region.get('level',1))+' · '+region['name']);self.setToolTip(region['name'])
-        self.setStyleSheet('QFrame#regionFlag {background:#24252a;border:1px solid '+region['color']+';border-radius:6px;} QLabel {background:transparent;border:none;color:'+region['color']+';font-size:13px;font-weight:600;} QToolButton {background:transparent;border:none;color:#bfb8c8;font-size:17px;} QToolButton:hover {background:#59323a;color:#fff;}')
-        self.remove_button.setVisible(False)
-        self.setFixedWidth(min(340,max(150,self.label.fontMetrics().horizontalAdvance(self.label.text())+56)))
-        self.adjustSize()
+    def refresh(self, region, compact=False, available=340):
+        name = region['name']
+        level = region.get('level', 1)
+        color = region['color']
+        dot = compact and available < 34
+        self.setToolTip(f'Cấp {level} · {name}')
+        self.remove_button.hide()
+        self.label.setWordWrap(not compact)
+        self.layout().setContentsMargins(*( (2, 1, 2, 1) if dot else (5, 1, 5, 1) if compact else (9, 6, 5, 6) ))
+        mode = (color, compact)
+        if getattr(self, '_style_mode', None) != mode:
+            self._style_mode = mode
+            radius, font_size = (4, 11) if compact else (6, 13)
+            self.setStyleSheet(
+                f'QFrame#regionFlag {{background:#24252a;border:1px solid {color};border-radius:{radius}px;}}'
+                f' QLabel {{background:transparent;border:none;color:{color};font-size:{font_size}px;font-weight:600;}}'
+            )
+        metrics = self.label.fontMetrics()
+        if compact:
+            text = '•' if dot else metrics.elidedText(name, Qt.TextElideMode.ElideRight, available - 12)
+            self.setFixedWidth(min(available, metrics.horizontalAdvance(text) + (6 if dot else 12)))
+            self.label.setText(text)
+            self.setFixedHeight(min(20, metrics.height() + 4))
+        else:
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(16777215)
+            self.label.setText(f'⚑ Cấp {level} · {name}')
+            self.setFixedWidth(min(340, max(150, metrics.horizontalAdvance(self.label.text()) + 56)))
+            self.adjustSize()
 
 class BoardRegions:
     def __init__(self,board):
@@ -209,19 +232,44 @@ class BoardRegions:
         for identity in list(self.flags):
             if identity not in by_id:
                 flag=self.flags.pop(identity);flag.hide();flag.deleteLater()
-        occupied=[];viewport=self.board.viewport().rect()
+        occupied = []
+        viewport = self.board.viewport().rect()
+        compact = abs(self.board.transform().m11()) < .30
         for region in regions:
-            identity=region['id'];flag=self.flags.get(identity)
-            if flag is None:flag=RegionFlag(self,identity);self.flags[identity]=flag
-            signature=(region['name'],region['color'],region.get('level',1),self.board.view_only)
-            if getattr(flag,'signature',None)!=signature:flag.refresh(region);flag.signature=signature
-            screen_rect=self.board.mapFromScene(QRectF(*region['rect'])).boundingRect()
-            if not self.visible(region) or not screen_rect.intersects(viewport):flag.hide();continue
-            x=max(6,min(screen_rect.left()+8,viewport.width()-flag.width()-6));y=max(6,min(screen_rect.top()+8,viewport.height()-flag.height()-6))
-            box=flag.rect().translated(x,y)
-            while any(box.intersects(old) for old in occupied) and box.bottom()+flag.height()+6<viewport.height():
-                y+=flag.height()+6;box.moveTop(y)
-            occupied.append(box);flag.move(x,y);flag.show();flag.raise_()
+            identity = region['id']
+            flag = self.flags.get(identity)
+            if flag is None:
+                flag = RegionFlag(self, identity)
+                self.flags[identity] = flag
+            screen_rect = self.board.mapFromScene(QRectF(*region['rect'])).boundingRect()
+            visible_rect = screen_rect.intersected(viewport)
+            if not self.visible(region) or visible_rect.isEmpty():
+                flag.hide()
+                continue
+            available = min(180, visible_rect.width() - 4) if compact else 340
+            if compact and (available < 10 or visible_rect.height() < 22):
+                flag.hide()
+                continue
+            signature = (region['name'], region['color'], region.get('level', 1), compact, available)
+            if getattr(flag, 'signature', None) != signature:
+                flag.refresh(region, compact, available)
+                flag.signature = signature
+            if compact:
+                x, y = visible_rect.left() + 2, visible_rect.top() + 2
+            else:
+                x = max(6, min(screen_rect.left() + 8, viewport.width() - flag.width() - 6))
+                y = max(6, min(screen_rect.top() + 8, viewport.height() - flag.height() - 6))
+            box = flag.rect().translated(x, y)
+            if compact and any(box.intersects(old) for old in occupied):
+                flag.hide()
+                continue
+            while not compact and any(box.intersects(old) for old in occupied) and box.bottom() + flag.height() + 6 < viewport.height():
+                y += flag.height() + 6
+                box.moveTop(y)
+            occupied.append(box)
+            flag.move(x, y)
+            flag.show()
+            flag.raise_()
         if self.frame_editor is not None:self.frame_editor.reposition();self.frame_editor.raise_()
         self.position_region_bar()
     def select_region(self,identity):

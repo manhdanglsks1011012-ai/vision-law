@@ -1,8 +1,8 @@
 """Run with QT_QPA_PLATFORM=offscreen python3 -m unittest -v."""
 import tempfile
 import unittest
-from PyQt6.QtCore import QPointF, QSettings
-from PyQt6.QtWidgets import QApplication, QGraphicsView
+from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import QApplication
 from app import Window
 from storage import Vault
 from theme import apply_theme
@@ -30,7 +30,6 @@ class BoardTests(unittest.TestCase):
                 card = board.cards[a]
                 card.setSelected(True)
                 self.assertTrue(card.boundingRect().contains(card.rect().adjusted(-6, -6, 6, 6)))
-                self.assertEqual(board.viewportUpdateMode(), QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
                 count = len(board.scene().items())
                 for i in range(80):
                     card.setPos(i * 4, (i % 13) * 9)
@@ -38,8 +37,11 @@ class BoardTests(unittest.TestCase):
                     self.assertEqual(len(board.edges), 1)
                     self.assertEqual(len(board.scene().items()), count)
                     forward = board.cards[b].x() >= card.x()
-                    expected = card.mapToScene(QPointF(260 if forward else 0, 52))
-                    self.assertEqual(board.edges[0].path().pointAtPercent(0), expected)
+                    frame = card.mapRectToScene(card.rect())
+                    start = board.edges[0].path().pointAtPercent(0)
+                    self.assertEqual(start.x(), frame.right() if forward else frame.left())
+                    self.assertLessEqual(frame.top(), start.y())
+                    self.assertLessEqual(start.y(), frame.bottom())
                 self.assertTrue(window.save_layout())
             finally:
                 window.close()

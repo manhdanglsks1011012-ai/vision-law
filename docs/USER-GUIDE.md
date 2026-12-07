@@ -85,7 +85,7 @@ Giữ **Tab**, bấm **Space** để hiện bảng chọn hình thu nhỏ theo c
 - Ctrl+E ở bảng bật/tắt Chế độ xem. Rê chuột trên ống làm nổi các ghi chú liên quan khi đang xem hoặc zoom dưới 60%.
 - Bộ lọc cấp có dấu tích cho phép chọn nhiều cấp T1–T10. Khu vực có 5 cấp, có thể chỉnh khung và lọc hiển thị.
 - Tạo ghi chú trên bảng bằng ba click nền; ghi chú được đặt trong thư mục của bảng và có cấp mặc định T10. Kéo ghi chú từ cây trái vào bảng để thêm; mở từ cây không tự thêm vào bảng.
-- Dấu + giữa ống tạo nút rẽ nhánh. Cổng đang có kết nối: giữ khoảng 3 giây, đợi vòng tròn hoàn thành để thêm liên kết mới. Chuột phải cổng để chọn đích bằng tìm kiếm.
+- Dấu + giữa ống tạo nút rẽ nhánh. Cổng đang có kết nối: giữ 1 giây, chọn đường nối trong menu rồi chọn dấu + mới để chuyển đầu nối. Chuột phải cổng để chọn đích bằng tìm kiếm.
 - Thanh công cụ ghi chú: định dạng, highlight, heading, footnote, bảng hàng/cột, ảnh. Ctrl+Alt+F chèn footnote; Ctrl+click mở liên kết web. Ctrl+Shift+V dán văn bản và loại dòng trống, khác với Ctrl+V.
 - Ảnh mới được nhúng trong tệp Markdown, không cần thư mục `_attachments` và không phụ thuộc tệp gốc. Tệp sẽ lớn hơn; ảnh dạng data URI chưa được xác minh hiển thị trong Obsidian. Ảnh đường dẫn cũ vẫn được hỗ trợ.
 - Cây tệp giữ vị trí cuộn/mở rộng/mục chọn khi thao tác ở bảng/ghi chú. Đổi tên sửa tại dòng hiện có; dùng menu sắp xếp nếu muốn cập nhật thứ tự.

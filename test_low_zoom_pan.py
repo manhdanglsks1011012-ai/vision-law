@@ -23,6 +23,25 @@ class LowZoomPanTests(unittest.TestCase):
         self.assertEqual(self.b.viewportUpdateMode(),QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.assertEqual(before,{n:c.pos() for n,c in self.b.cards.items()});self.assertEqual(self.w.connections,edges)
         self.assertTrue(all(c.isVisible() for c in self.b.cards.values()))
+    def test_zoom_input_combines_steps_and_explicit_zoom_wins(self):
+        from unittest.mock import patch
+
+        board = self.b
+        board.set_zoom(.8)
+        anchor = board.viewport().rect().center()
+        with patch.object(board, 'set_zoom', wraps=board.set_zoom) as apply:
+            board.queue_zoom(1.1, anchor)
+            board.queue_zoom(1.1, anchor)
+            board.queue_zoom(1.1, anchor)
+            self.assertAlmostEqual(board.transform().m11(), .8)
+            board.apply_pending_zoom()
+            apply.assert_called_once()
+        self.assertAlmostEqual(board.transform().m11(), .8 * 1.1 ** 3)
+        board.queue_zoom(1.2, anchor)
+        board.set_zoom(.8)
+        board.apply_pending_zoom()
+        self.assertAlmostEqual(board.transform().m11(), .8)
+
     def test_flow_animates_visible_board_and_pauses_during_pan(self):
         self.b.set_zoom(.4);self.b.set_hover_connection((self.a,self.c));self.pan()
         phase=self.b.flow_phase;self.b.animate_pipes();self.assertEqual(self.b.flow_phase,phase)

@@ -121,6 +121,7 @@ class NotePicker(QDialog):
         self.folder.addItem('Toàn bộ vault', None)
         self.folder.addItem('Gốc vault', '')
         for name in self.window.vault.folders():
+            if self.window.vault.is_locked(name):continue
             self.folder.addItem(Path(name).name, name)
             self.folder.setItemData(self.folder.count() - 1, name, Qt.ItemDataRole.ToolTipRole)
 
@@ -128,6 +129,7 @@ class NotePicker(QDialog):
         self.rows = {}
         self.index = {}
         for name in self.window.names:
+            if self.window.vault.is_locked(name):continue
             text, _ = self.window.vault.read(name)
             title, _ = details(text, name)
             doc = self.window.documents.get(name)

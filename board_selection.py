@@ -10,7 +10,7 @@ def ready(board):
 
 def remove(board,names):
     if not ready(board):return
-    names=set(names)&set(board.cards)
+    names={name for name in names if name in board.cards and not board.window.vault.is_locked(name)}
     if not names:return
     w=board.window;board.history.commit();board.regions.clear();board.quick_preview.hide();board.show_palette(None)
     data=w.boards.get(w.active_board);data['edges']=[edge for edge in data['edges'] if not names.intersection(edge)]

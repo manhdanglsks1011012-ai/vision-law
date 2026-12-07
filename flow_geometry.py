@@ -1,6 +1,9 @@
 """Cached segment geometry; generate only arrows visible in the viewport."""
 import math
-from PyQt6.QtCore import QPointF,QLineF
+from PyQt6.QtCore import QLineF
+
+_COS = math.cos(.65)
+_SIN = math.sin(.65)
 
 def arrow_lines(item,step,phase,visible):
     segments=getattr(item,'_arrow_segments',None)
@@ -10,10 +13,14 @@ def arrow_lines(item,step,phase,visible):
             for a,b in zip(polygon,list(polygon)[1:]):
                 length=math.hypot(b.x()-a.x(),b.y()-a.y())
                 if length:
-                    segments.append((a.x(),a.y(),(b.x()-a.x())/length,(b.y()-a.y())/length,length,offset));offset+=length
+                    ux, uy = (b.x() - a.x()) / length, (b.y() - a.y()) / length
+                    wings = tuple((5 * (ux * _COS - sign * uy * _SIN),
+                                   5 * (uy * _COS + sign * ux * _SIN)) for sign in (-1, 1))
+                    segments.append((a.x(), a.y(), ux, uy, length, offset, wings))
+                    offset += length
         item._arrow_segments=segments
-    lines=[];phase=phase%step;c=math.cos(.65);s=math.sin(.65)
-    for x,y,ux,uy,length,offset in segments:
+    lines=[];phase=phase%step
+    for x,y,ux,uy,length,offset,wings in segments:
         low,high=0.,length
         if visible is not None:
             for origin,direction,start,end in ((x,ux,visible.left(),visible.right()),(y,uy,visible.top(),visible.bottom())):
@@ -24,6 +31,8 @@ def arrow_lines(item,step,phase,visible):
         if high<low:continue
         first=max(0,math.ceil((offset+low-phase)/step));last=math.floor((offset+high-phase)/step)
         for index in range(first,last+1):
-            distance=phase+index*step-offset;point=QPointF(x+ux*distance,y+uy*distance)
-            for sign in (-1,1):lines.append(QLineF(point,QPointF(point.x()-5*(ux*c-sign*uy*s),point.y()-5*(uy*c+sign*ux*s))))
+            distance = phase + index * step - offset
+            px, py = x + ux * distance, y + uy * distance
+            for dx, dy in wings:
+                lines.append(QLineF(px, py, px - dx, py - dy))
     return lines

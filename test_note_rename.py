@@ -16,6 +16,41 @@ class RenameIntegrationTests(unittest.TestCase):
         cls.settings=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.settings.cleanup)
         QSettings.setDefaultFormat(QSettings.Format.IniFormat);QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,cls.settings.name)
         cls.app=QApplication.instance() or QApplication([])
+    def test_can_shorten_a_note_with_a_255_byte_filename(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            old = vault.create('ệ' * 84)
+            self.assertEqual(len(old.encode('utf-8')), 255)
+            original, _ = vault.read(old)
+            window = Window(root)
+            try:
+                window.edit(old)
+                document = window.documents[old]
+                document.input.setPlainText('Nội dung đã chỉnh')
+                document.title_field.setText('Điều 35')
+                self.assertTrue(document.save())
+                self.assertFalse(vault.path(old).exists())
+                self.assertIn('Nội dung đã chỉnh', vault.read('Điều 35.md')[0])
+                backup = vault.root / '.vision-law' / 'backups' / old
+                self.assertEqual(backup.read_text(encoding='utf-8'), original)
+            finally:
+                window.close()
+
+    def test_title_can_end_in_a_period(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            self.assertEqual(vault.create('Điều 1.'), 'Điều 1..md')
+            window = Window(root)
+            try:
+                window.edit('Điều 1..md')
+                document = window.documents['Điều 1..md']
+                document.title_field.setText('Điều 2.')
+                self.assertTrue(document.save())
+                self.assertEqual(document.name, 'Điều 2..md')
+                self.assertTrue(vault.path(document.name).is_file())
+            finally:
+                window.close()
+
     def test_title_rename_updates_file_live_tabs_references_all_boards_and_drafts(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('Chưa đặt tên');b=v.create('B');c=v.create('C')

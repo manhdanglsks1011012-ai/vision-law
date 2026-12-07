@@ -29,9 +29,48 @@ class LargeBoardTests(unittest.TestCase):
                 with patch.object(b,'pipe_path',wraps=b.pipe_path) as routed:
                     card.setPos(card.pos()+QPointF(8,7));b.edge_redraw_timer.stop();b.redraw_edges(geometry_only=True);self.assertLessEqual(routed.call_count,2)
                 card._dragging=False;self.assertEqual(b.junctions.markers,markers)
-                self.assertEqual(b.edges[0].path().pointAtPercent(0),card.mapToScene(card.PORTS['right']))
+                path = b.edges[0].path()
+                start, end = path.pointAtPercent(0), path.pointAtPercent(1)
+                target = b.cards[names[1]]
+                self.assertEqual(start.x(), card.mapToScene(card.PORTS['right']).x())
+                self.assertEqual(end.x(), target.mapToScene(target.PORTS['left']).x())
+                self.assertEqual(start.y(), end.y())
+                self.assertTrue(card.sceneBoundingRect().contains(start))
+                self.assertTrue(target.sceneBoundingRect().contains(end))
                 with patch.object(b,'pipe_path',wraps=b.pipe_path) as routed:b.redraw_edges(geometry_only=True);routed.assert_not_called()
             finally:w.boards.get(w.active_board)['edges']=[];w.connections=[];w.close()
+    def test_overview_draws_every_pipe_segment_at_fractional_zoom(self):
+        from types import SimpleNamespace
+        from PyQt6.QtCore import QLineF, QRectF
+        from PyQt6.QtGui import QColor
+        from board_overview import BoardOverview
+
+        board = SimpleNamespace(window=SimpleNamespace(active_board='test'),
+                                hovered_connection=None, cards={},
+                                scene=lambda: SimpleNamespace(selectedItems=lambda: []))
+        overview = BoardOverview(board)
+        overview.active = True
+        overview.dirty = False
+        color = '#fc57a0'
+        overview.paths = ({
+            (0, 0): ({}, {color: [QLineF(30, 40, 150, 40),
+                                  QLineF(150, 40, 150, 145),
+                                  QLineF(150, 145, 240, 145)]})
+        }, {})
+        for offset in range(5):
+            image = QImage(80, 40, QImage.Format.Format_RGB32)
+            image.fill(Qt.GlobalColor.black)
+            painter = QPainter(image)
+            painter.translate(offset * .37, offset * .51)
+            painter.scale(.15, .15)
+            transform = painter.worldTransform()
+            overview.paint(painter, QRectF(0, 0, 500, 260))
+            painter.end()
+            for x, y in ((80, 40), (150, 80), (200, 145)):
+                point = transform.map(QPointF(x, y)).toPoint()
+                self.assertTrue(any(image.pixelColor(point.x() + dx, point.y() + dy) == QColor(color)
+                                    for dx in (-1, 0, 1) for dy in (-1, 0, 1)))
+
     def test_overview_remains_pickable_and_returns_to_detail(self):
         with tempfile.TemporaryDirectory() as root:
             w,names=self.create(root)

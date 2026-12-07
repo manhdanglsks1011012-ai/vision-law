@@ -5,22 +5,31 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6 import sip
 from card_visuals import META,details
 from portable_refs import strip_references
-from storage import rewrite_note_links,remap_board_paths,path_mapper
+from storage import rewrite_note_links,remap_board_paths,relocation_mapper
 
 def relocate(window,source,destination,extra_document=None):
-    vault=window.vault
-    src=vault.folder_path(source);dest=vault.folder_path(destination)
-    if src==dest:return True
-    if dest.exists():raise FileExistsError('Tên này đã tồn tại trong thư mục. Hãy chọn tên khác; ghi chú hiện có không bị ghi đè.')
-    if not dest.parent.is_dir():raise ValueError('Thư mục đích không tồn tại')
-    old_notes=vault.notes()
-    mapped=path_mapper(str(src.relative_to(vault.root)),str(dest.relative_to(vault.root)))
+    return relocate_many(window, [(source, destination)], extra_document)
+
+
+def relocate_many(window, moves, extra_document=None):
+    vault = window.vault
+    moves = [(source, destination) for source, destination in moves if source != destination]
+    if not moves:
+        return True
+    paths = [(vault.folder_path(source), vault.folder_path(destination)) for source, destination in moves]
+    for src, dest in paths:
+        if dest.exists():raise FileExistsError('Tên này đã tồn tại trong thư mục. Ghi chú hiện có không bị ghi đè.')
+        if not dest.parent.is_dir():raise ValueError('Thư mục đích không tồn tại')
+    old_notes = vault.notes()
+    mapped = relocation_mapper([(str(src.relative_to(vault.root)), str(dest.relative_to(vault.root)))
+                                for src, dest in paths])
     from explorer_state import ExplorerState
     sidebar=ExplorerState(window)
     documents=list(window.documents.values())
     if extra_document is not None and extra_document not in documents:documents.append(extra_document)
     previous=getattr(window,'_relocating',False);window._relocating=True
-    incremental=src.is_file() and src.suffix=='.md' and src.parent==dest.parent
+    src, dest = paths[0]
+    incremental=len(paths)==1 and src.is_file() and src.suffix=='.md' and src.parent==dest.parent
     updates=window.updatesEnabled();focus=QApplication.focusWidget()
     if not incremental:window.setUpdatesEnabled(False)
     # Rename/save refreshes are not page transitions.
@@ -32,7 +41,10 @@ def relocate(window,source,destination,extra_document=None):
         if not window.save_layout():return False
         # Vault.relocate validates revisions and rolls back a failed multi-file move.
         window.board.history.commit()
-        vault.relocate(source,destination)
+        if len(moves) == 1:
+            vault.relocate(*moves[0])
+        else:
+            vault.relocate_paths(moves)
         history=window.board.history;history.tim.stop();history.key=None
         for key,(states,index) in history.entries.items():
             if key[0]==str(vault.root):
@@ -73,6 +85,9 @@ def relocate(window,source,destination,extra_document=None):
         window.document_order=[mapped(name) for name in window.document_order]
         if window.current_document:window.current_document=mapped(window.current_document)
         expanded=window.vault_pref('expanded',[]);window.set_vault_pref('expanded',[mapped(name) for name in expanded])
+        scopes = window.vault_pref('search_folders', [])
+        if scopes:
+            window.set_vault_pref('search_folders', [mapped(path) for path in scopes])
         folder=window.vault_pref('new_folder','')
         if folder and folder!='@selected':window.set_vault_pref('new_folder',mapped(folder))
         if incremental:refresh_renamed_note(window,mapped)

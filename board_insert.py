@@ -106,7 +106,9 @@ class BoardInsertPicker(QDialog):
         self.rows=[]
         for data in window.boards.data['boards']:
             if data['id']==window.active_board:continue
-            path=window.boards.relative_path(data['id']);item=QTreeWidgetItem([data['name'],str(Path(path).parent),str(len(data['positions']))])
+            path=window.boards.relative_path(data['id'])
+            if window.vault.is_locked(path) or any(window.vault.is_locked(name) for name in data['positions']):continue
+            item=QTreeWidgetItem([data['name'],str(Path(path).parent),str(len(data['positions']))])
             item.setData(0,Qt.ItemDataRole.UserRole,data['id']);item.setToolTip(0,path);self.listing.addTopLevelItem(item);self.rows.append(item)
         self.listing.setColumnWidth(0,300);self.listing.setColumnWidth(1,230)
         self.search.textChanged.connect(self.filter);self.listing.currentItemChanged.connect(self.refresh)
@@ -126,8 +128,10 @@ class BoardInsertPicker(QDialog):
             data=self.window.boards.get(identity);target=self.window.boards.get(self.window.active_board)
             overlap=set(data['positions'])&set(target['positions'])
             missing=set(data['positions'])-set(self.window.names)
-            valid=bool(data['positions']) and not overlap and not missing
-            if overlap:message=f'Có {len(overlap)} ghi chú đã nằm trên bảng đích. Chưa thể chèn nguyên bố cục; các thẻ hiện có sẽ được giữ nguyên.'
+            locked = any(self.window.vault.is_locked(name) for name in data['positions'])
+            valid=bool(data['positions']) and not overlap and not missing and not locked
+            if locked:message='Bảng nguồn có ghi chú trong thư mục đã khóa.'
+            elif overlap:message=f'Có {len(overlap)} ghi chú đã nằm trên bảng đích. Chưa thể chèn nguyên bố cục; các thẻ hiện có sẽ được giữ nguyên.'
             elif missing:message=f'Bảng nguồn có {len(missing)} ghi chú không còn trong vault.'
             elif not data['positions']:message='Bảng này chưa có ghi chú.'
         elif not self.rows:message='Chưa có bảng khác để chèn.'
@@ -183,8 +187,9 @@ class BoardPlacement(QObject):
     def start(self,identity):
         w=self.board.window
         if not w.active_board or self.board.view_only or identity==w.active_board:return False
+        if w.vault.is_locked(w.boards.relative_path(identity)):return False
         source=deepcopy(w.boards.get(identity));target=w.boards.get(w.active_board)
-        if not source['positions'] or set(source['positions'])&set(target['positions']) or set(source['positions'])-set(w.names):return False
+        if not source['positions'] or set(source['positions'])&set(target['positions']) or set(source['positions'])-set(w.names) or any(w.vault.is_locked(name) for name in source['positions']):return False
         self.cancel();self.board.cancel_connection();self.board.regions.clear();self.board.quick_preview.hide();self.board.show_palette(None)
         self.source=source;self.target=target;self.identity=w.active_board;self.box=bounds(source)
         self.content_counts=(len(self.board.cards),len(self.board.edges),len(target.get('regions',[])))

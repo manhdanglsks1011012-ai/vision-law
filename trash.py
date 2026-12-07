@@ -12,6 +12,7 @@ def entries(vault):
     return legacy_entries(vault)+native_entries(vault)
 
 def move(vault,relative):
+    vault.require_unlocked(relative, include_children=True)
     from system_trash import move as native_move
     return native_move(vault,relative)
 
@@ -59,6 +60,7 @@ def purge(vault,identity):
 
 def restore(vault,identity):
     item=next(i for i in entries(vault) if i['id']==identity)
+    vault.require_unlocked(item['original'], include_children=True)
     if item.get('backend')=='system':
         from system_trash import restore as native_restore
         return native_restore(vault,item)

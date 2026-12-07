@@ -17,7 +17,7 @@ def fingerprint(text):
 def atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     old_mode=stat.S_IMODE(path.stat().st_mode) if path.exists() else None
-    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
+    fd, temporary = tempfile.mkstemp(prefix='.vision-law-', dir=path.parent)
     try:
         if old_mode is not None:os.fchmod(fd,old_mode)
         with os.fdopen(fd, 'w', encoding='utf-8', newline='') as stream:
@@ -38,12 +38,23 @@ def atomic_write(path, text):
 class Vault:
     def __init__(self, root):
         self.root = Path(root).resolve()
+        self.locked_folders = set()
         if not self.root.is_dir():
             raise ValueError('Thư mục không tồn tại')
         for internal in ('.vision-law','.trash'):
             target=self.root/internal
             if target.is_symlink() and not target.resolve().is_relative_to(self.root):raise ValueError('Thư mục dữ liệu nội bộ không được trỏ ra ngoài vault')
         self.layout_path = self.root / '.vision-law' / 'board.json'
+
+    def is_locked(self, relative, *, include_children=False):
+        name = str(relative).strip('/')
+        return any(name == folder or name.startswith(folder + '/') or
+                   (include_children and (not name or folder.startswith(name + '/')))
+                   for folder in self.locked_folders)
+
+    def require_unlocked(self, relative, *, include_children=False):
+        if self.is_locked(relative, include_children=include_children):
+            raise PermissionError('Thư mục đã khóa. Hãy mở khóa để thay đổi.')
 
     def path(self, relative):
         path = (self.root / relative).resolve()
@@ -65,6 +76,7 @@ class Vault:
         if revision != expected:
             raise ConflictError('Tệp đã thay đổi bên ngoài. Nội dung bạn đang sửa được giữ trong cửa sổ này. Hãy sao chép trước khi tải lại.')
         if current != text:
+            self.require_unlocked(relative)
             backup = self.root / '.vision-law' / 'backups' / relative
             atomic_write(backup, current)
             atomic_write(self.path(relative), text)
@@ -83,14 +95,15 @@ class Vault:
         return path
 
     def create_folder(self, name, parent=''):
+        self.require_unlocked(parent)
         self.validate_name(name)
         path = self.folder_path(parent) / name.strip()
         path.mkdir(exist_ok=False)
         return str(path.relative_to(self.root))
 
     @staticmethod
-    def validate_name(name):
-        if any(ord(c)<32 for c in name) or not name.strip() or name.strip().startswith('.') or name.strip().endswith('.') or any(c in name for c in '/\\<>:"|?*[]'):
+    def validate_name(name, *, allow_final_dot=False):
+        if any(ord(c)<32 for c in name) or not name.strip() or name.strip().startswith('.') or (not allow_final_dot and name.strip().endswith('.')) or any(c in name for c in '/\\<>:"|?*[]'):
             raise ValueError('Tên không hợp lệ hoặc chứa ký tự đặc biệt.')
 
     def create_untitled(self,folder=''):
@@ -101,10 +114,9 @@ class Vault:
             except FileExistsError:index+=1
 
     def create(self, name, folder=''):
+        self.require_unlocked(folder)
         name = name.strip()
-        if not name or any(c in name for c in '/\\<>:"|?*[]') or name in {'.', '..'} or name.endswith('.'):
-            raise ValueError('Tên không hợp lệ. Không dùng dấu phân cách hoặc ký tự đặc biệt.')
-        self.validate_name(name)
+        self.validate_name(name, allow_final_dot=True)
         directory = self.folder_path(folder)
         if not directory.is_dir():
             raise ValueError('Thư mục ghi chú không tồn tại')
@@ -151,18 +163,38 @@ class Vault:
 
     def relocate(self, relative, destination):
         """Move a note/folder and preserve resolved wikilinks and board positions."""
-        source = self.folder_path(relative)
-        dest = self.folder_path(destination)
-        if source == self.root or not source.exists() or source.is_symlink():
-            raise ValueError('Không thể di chuyển mục này')
-        if dest == source:
+        self.relocate_paths([(relative, destination)])
+
+    def relocate_paths(self, moves):
+        """Validate and apply a group of path changes in one vault transaction."""
+        paths = []
+        destinations = set()
+        sources = set()
+        for relative, destination in moves:
+            source = self.folder_path(relative)
+            dest = self.folder_path(destination)
+            if source == self.root or not source.exists() or source.is_symlink():
+                raise ValueError('Không thể di chuyển mục này')
+            if dest == source:
+                continue
+            self.require_unlocked(source.relative_to(self.root), include_children=True)
+            self.require_unlocked(dest.relative_to(self.root))
+            if dest in destinations or dest.exists() or not dest.parent.is_dir():
+                raise ValueError('Đích đã tồn tại, bị trùng hoặc thư mục cha không tồn tại')
+            if dest.is_relative_to(source):
+                raise ValueError('Không thể đặt thư mục vào bên trong chính nó')
+            if source in sources:
+                raise ValueError('Một tệp được chọn di chuyển nhiều lần')
+            sources.add(source)
+            destinations.add(dest)
+            paths.append((source, dest))
+        if not paths:
             return
-        if dest.exists() or not dest.parent.is_dir():
-            raise ValueError('Đích đã tồn tại hoặc thư mục cha không tồn tại')
-        if dest.is_relative_to(source):
-            raise ValueError('Không thể đặt thư mục vào bên trong chính nó')
+        if len(paths) > 1 and any(not source.is_file() for source, _ in paths):
+            raise ValueError('Chỉ hỗ trợ di chuyển nhiều tệp cùng lúc')
         notes = self.notes()
-        mapped=path_mapper(str(source.relative_to(self.root)),str(dest.relative_to(self.root)))
+        mapped = relocation_mapper([(str(source.relative_to(self.root)), str(dest.relative_to(self.root)))
+                                    for source, dest in paths])
         originals = {n: self.read(n) for n in notes}
         changes = {}
         for name, (text, revision) in originals.items():
@@ -174,7 +206,9 @@ class Vault:
                 old_title,summary=details(text,name);new_title=Path(mapped(name)).stem
                 updated=re.sub(r'^# +([^\n]+)',lambda m:'# '+new_title if m[1].strip() in (old_title,Path(name).stem) else m[0],updated,count=1,flags=re.M)
                 if META.search(updated):updated=with_details(updated,new_title,summary)
-            if updated != text:changes[name] = updated
+            if updated != text:
+                self.require_unlocked(name)
+                changes[name] = updated
         positions = self.layout()
         def rewrite_board(board):remap_board_paths(board,mapped)
         boards_path = self.root / '.vision-law' / 'boards.json'
@@ -192,7 +226,12 @@ class Vault:
             rewrite_board(payload['board'])
             relative=str(file.relative_to(self.root));new_relative=mapped(relative)
             payload['board']['name']=Path(new_relative).stem
-            board_files.append((relative,new_relative,original,json.dumps(payload,ensure_ascii=False,indent=2)))
+            updated = json.dumps(payload,ensure_ascii=False,indent=2)
+            if self.is_locked(relative):
+                if json.loads(original) != payload:
+                    self.require_unlocked(relative)
+                continue
+            board_files.append((relative,new_relative,original,updated))
         for name, (_, revision) in originals.items():
             if self.read(name)[1] != revision:
                 raise ConflictError('Vault đã thay đổi. Hãy tải lại trước khi di chuyển.')
@@ -200,26 +239,42 @@ class Vault:
             atomic_write(self.root / '.vision-law/backups' / name, originals[name][0])
         for relative,new_relative,original,updated in board_files:
             if original!=updated:atomic_write(self.root/'.vision-law'/'board-backups'/relative,original)
-        source.rename(dest)
+        moved = []
         written = []
+        written_boards = []
+        legacy_written = False
         try:
+            for source, dest in paths:
+                source.rename(dest)
+                moved.append((source, dest))
             for name, text in changes.items():
-                atomic_write(self.path(mapped(name)), text)
                 written.append(name)
+                atomic_write(self.path(mapped(name)), text)
             for old_relative,new_relative,original,updated in board_files:
-                if original!=updated:atomic_write(self.root/new_relative,updated)
+                if original!=updated:
+                    written_boards.append((new_relative, original))
+                    atomic_write(self.root/new_relative,updated)
             if boards_updated:
+                legacy_written = True
                 atomic_write(boards_path,boards_updated)
             self.save_layout({mapped(n): pos for n, pos in positions.items()})
         except Exception:
-            for old_relative,new_relative,original,updated in board_files:
-                if (self.root/new_relative).exists():atomic_write(self.root/new_relative,original)
-            if boards_original:
+            for new_relative, original in written_boards:
+                atomic_write(self.root/new_relative,original)
+            if legacy_written:
                 atomic_write(boards_path, boards_original)
             for name in written:
                 atomic_write(self.path(mapped(name)), originals[name][0])
-            dest.rename(source)
+            for source, dest in reversed(moved):
+                dest.rename(source)
             raise
+
+def relocation_mapper(moves):
+    if len(moves) == 1:
+        return path_mapper(*moves[0])
+    mapping = dict(moves)
+    return lambda name: mapping.get(name, name)
+
 
 def path_mapper(source,destination):
     """Map validated vault-relative paths once, without filesystem path work.

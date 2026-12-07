@@ -56,7 +56,7 @@ def sync(vault,data):
     affected=notes if previous_contributions is None else sorted(source for source in set(contributions)|set(previous_contributions) if contributions.get(source)!=previous_contributions.get(source))
     updates=[]
     for source in affected:
-        if source not in known or not vault.path(source).exists():continue
+        if source not in known or vault.is_locked(source) or not vault.path(source).exists():continue
         old,revision=vault.read(source);core,_=split_references(old)
         previous=read_manifest(old)
         # Note-created references survive board deletion. Board contributions

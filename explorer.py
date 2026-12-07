@@ -1,7 +1,7 @@
 from pathlib import Path
-from PyQt6.QtCore import Qt, QPointF, QPoint
+from PyQt6.QtCore import Qt, QPointF, QPoint, QItemSelectionModel
 from PyQt6.QtGui import QPainter, QPen, QColor, QDrag
-from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem, QMenu, QInputDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem, QMenu, QInputDialog, QMessageBox
 from icons import icon
 from note_sort import natural_key
 
@@ -50,6 +50,8 @@ class Explorer(QTreeWidget):
         super().__init__()
         self.window=window
         self.setHeaderHidden(True)
+        self.setSelectionMode(self.SelectionMode.ExtendedSelection)
+        self._selection_click = False
         self.setIndentation(23)
         self.setAnimated(True)
         self.setUniformRowHeights(True)
@@ -62,9 +64,14 @@ class Explorer(QTreeWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
         self.itemClicked.connect(self.activate)
-        self.itemExpanded.connect(self.remember)
+        self._collapse_step = 0
+        self._reopen_paths = set()
+        self._reopening = False
+        self.itemExpanded.connect(self.folder_expanded)
         self.itemCollapsed.connect(self.remember)
         self.currentItemChanged.connect(lambda *_: self.viewport().update())
+        self._branch_ancestors = set()
+        self._rail_pens = (QPen(QColor('#424242'), 1), QPen(QColor('#626069'), 1))
         self.rebuilding=False
 
     def sortItems(self,column,order):
@@ -82,11 +89,80 @@ class Explorer(QTreeWidget):
     def set_sort(self,mode):
         self.window.set_vault_pref('sort',mode);self.sortItems(0,Qt.SortOrder.AscendingOrder)
 
+    def folder_expanded(self):
+        if not self.rebuilding:
+            self._collapse_step = 0
+            self._reopen_paths.clear()
+            self._reopening = False
+        self.remember()
+
+    def collapse_folder_level(self):
+        folders = self.window.folder_items
+        expanded = {path for path, item in folders.items() if item.isExpanded()}
+        visible = {path for path in expanded if not folders[path].isHidden()
+                   and all(str(parent) in expanded and not folders[str(parent)].isHidden()
+                           for parent in Path(path).parents if parent != Path('.'))}
+        blocked = self.blockSignals(True)
+        try:
+            if self._reopening or not visible:
+                if not self._reopening:
+                    self._collapse_step = 0
+                    self._reopening = True
+                remaining = (self._reopen_paths & folders.keys()) - expanded
+                if remaining:
+                    self._collapse_step += 1
+                    shallowest = min(len(Path(path).parts) for path in remaining)
+                    for path in remaining:
+                        if self._collapse_step == 3 or len(Path(path).parts) == shallowest:
+                            folders[path].setExpanded(True)
+                    if all(folders[path].isExpanded() for path in remaining):
+                        self._reopening = False
+                        self._collapse_step = 0
+                else:
+                    self._reopening = False
+            else:
+                if self._collapse_step == 0:
+                    self._reopen_paths = visible.copy()
+                self._collapse_step += 1
+                if self._collapse_step == 3:
+                    self.collapseAll()
+                else:
+                    deepest = max(len(Path(path).parts) for path in visible)
+                    for path in visible:
+                        if len(Path(path).parts) == deepest:
+                            folders[path].setExpanded(False)
+                if self._collapse_step == 3 or not any(folders[path].isExpanded() for path in visible):
+                    self._collapse_step = 0
+                    self._reopening = True
+        finally:
+            self.blockSignals(blocked)
+        self.remember()
+
     def remember(self, *_):
         if self.rebuilding or not self.window.vault: return
         self.window.set_vault_pref('expanded', [p for p,i in self.window.folder_items.items() if i.isExpanded()])
 
+    def mouseReleaseEvent(self, event):
+        self._selection_click = bool(event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ))
+        try:
+            super().mouseReleaseEvent(event)
+        finally:
+            self._selection_click = False
+
+    def selectionCommand(self, index, event=None):
+        if getattr(event, 'button', lambda: None)() == Qt.MouseButton.RightButton:
+            if index.isValid() and self.selectionModel().isSelected(index):
+                return QItemSelectionModel.SelectionFlag.NoUpdate
+        return super().selectionCommand(index, event)
+
+    def selected_notes(self):
+        return [item.data(0, NOTE) for item in self.selectedItems()
+                if not item.isHidden() and item.data(0, NOTE) is not None]
+
     def activate(self,item,column):
+        if self._selection_click:return
         board=item.data(0,BOARD)
         if board:
             self.window.open_board_id(board);return
@@ -100,7 +176,10 @@ class Explorer(QTreeWidget):
 
     def keyPressEvent(self,event):
         if event.key()==Qt.Key.Key_Delete:
-            self.trash_item(self.currentItem());return
+            names = self.selected_notes()
+            if len(names) > 1:self.trash_notes(names)
+            elif self.currentItem() and self.currentItem().isSelected():self.trash_item(self.currentItem())
+            return
         if event.key()==Qt.Key.Key_F2:
             self.rename(self.currentItem()); return
         if event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter):
@@ -109,26 +188,29 @@ class Explorer(QTreeWidget):
             return
         super().keyPressEvent(event)
 
+    def paintEvent(self, event):
+        ancestors = set()
+        current = self.currentIndex().parent()
+        while current.isValid():
+            ancestors.add(current)
+            current = current.parent()
+        self._branch_ancestors = ancestors
+        super().paintEvent(event)
+
     def drawBranches(self, painter, rect, index):
         # Paint only vertical ancestry rails and a chevron: no native dotted
         # connectors or branch boxes, matching a compact file explorer.
         painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        selected_ancestors = set()
-        current = self.currentItem()
-        while current is not None:
-            selected_ancestors.add(id(current))
-            current = current.parent()
         parent = index.parent()
         x = rect.right() - self.indentation() / 2
         while parent.isValid():
             x -= self.indentation()
-            active = id(self.itemFromIndex(parent)) in selected_ancestors
-            painter.setPen(QPen(QColor('#626069' if active else '#424242'), 1))
+            painter.setPen(self._rail_pens[parent in self._branch_ancestors])
             painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom() + 1))
             parent = parent.parent()
         item = self.itemFromIndex(index)
         if item.data(0, FOLDER) is not None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             x = rect.right() - self.indentation() / 2
             y = rect.center().y()
             painter.setPen(QPen(QColor('#a09da6' if item.isExpanded() else '#77747c'), 1.7,
@@ -141,30 +223,104 @@ class Explorer(QTreeWidget):
             painter.drawLine(QPointF(*points[1]), QPointF(*points[2]))
         painter.restore()
 
+    def toggle_selected_folder_lock(self):
+        item = self.currentItem()
+        self.window.toggle_folder_lock(item.data(0, FOLDER) if item else None)
+
     def menu(self,pos):
         item=self.itemAt(pos)
+        names = self.selected_notes()
+        if item and item.isSelected() and item.data(0, NOTE) in names and len(names) > 1:
+            self.group_menu(names, pos)
+            return
         self.setCurrentItem(item)
         menu=QMenu(self)
         menu.addAction(icon('note'),'Tạo ghi chú tại đây',lambda: self.window.create_in_folder(self.window.selected_folder()))
         menu.addAction(icon('folder-plus'),'Tạo thư mục',self.window.create_folder)
         menu.addAction(icon('board'),'Tạo bảng tại đây',self.window.new_board)
         menu.addAction('Thùng rác của vault…',self.window.open_vault_trash)
+        folder = item.data(0, FOLDER) if item else None
+        if folder is not None:
+            locked_here = folder in self.window.vault.locked_folders
+            action = menu.addAction(icon('lock'), 'Mở khóa thư mục' if locked_here else 'Khóa thư mục',
+                                    lambda: self.window.toggle_folder_lock(folder))
+            action.setEnabled(locked_here or not self.window.vault.is_locked(folder))
         if item and item.data(0,BOARD):
             menu.addAction('Nhân bản bảng…',lambda:self.duplicate_board(item.data(0,BOARD)))
         if item:
             menu.addSeparator()
-            menu.addAction('Đổi tên…    F2',lambda: self.rename(item))
-            menu.addAction('Di chuyển đến…',lambda: self.move_dialog(item))
+            editable = not self.window.vault.is_locked(self.relative(item), include_children=True)
+            menu.addAction('Đổi tên…    F2',lambda: self.rename(item)).setEnabled(editable)
+            menu.addAction('Di chuyển đến…',lambda: self.move_dialog(item)).setEnabled(editable)
             menu.addAction('Sao chép đường dẫn đầy đủ',lambda: self.window.copy_path(self.relative(item),absolute=True))
             menu.addAction('Sao chép đường dẫn tương đối',lambda: self.window.copy_path(self.relative(item)))
-            menu.addSeparator();menu.addAction('Chuyển vào thùng rác…',lambda:self.trash_item(item))
+            menu.addSeparator();menu.addAction('Chuyển vào thùng rác…',lambda:self.trash_item(item)).setEnabled(editable)
         else:
             menu.addSeparator();menu.addAction('Sao chép đường dẫn vault',lambda:self.window.copy_path('',absolute=True))
         menu.exec(self.viewport().mapToGlobal(pos))
 
+    def group_menu(self, names, pos):
+        menu = QMenu(self)
+        menu.addSection(f'{len(names)} ghi chú đã chọn')
+        editable = not any(self.window.vault.is_locked(name) for name in names)
+        menu.addAction('Di chuyển đến…', lambda: self.move_notes(names)).setEnabled(editable)
+        for absolute, label in ((True, 'Sao chép đường dẫn đầy đủ'), (False, 'Sao chép đường dẫn tương đối')):
+            menu.addAction(label, lambda checked=False, full=absolute: QApplication.clipboard().setText(
+                '\n'.join(str(self.window.vault.path(name)) if full else name for name in names)
+            ))
+        menu.addAction('Chuyển vào thùng rác…', lambda: self.trash_notes(names)).setEnabled(editable)
+        menu.exec(self.viewport().mapToGlobal(pos))
+
+    def move_notes(self, names):
+        from move_picker import MovePicker
+        from PyQt6.QtWidgets import QDialog
+
+        picker = MovePicker(self.window, names)
+        try:
+            if picker.exec() != QDialog.DialogCode.Accepted:
+                return
+            from note_rename import relocate_many
+
+            folder = Path(picker.folder())
+            moves = [(name, str(folder / Path(name).name)) for name in names]
+            moves = [(source, dest) for source, dest in moves if source != dest]
+            if moves and relocate_many(self.window, moves):
+                self.window.statusBar().showMessage(f'Đã di chuyển {len(moves)} ghi chú', 5000)
+        except Exception as error:
+            QMessageBox.warning(self, 'Không di chuyển được', str(error))
+        finally:
+            picker.deleteLater()
+
+    def trash_notes(self, names):
+        if any(self.window.vault.is_locked(name) for name in names):return
+        choice = QMessageBox.question(
+            self, 'Chuyển vào thùng rác',
+            f'Chuyển {len(names)} ghi chú đã chọn vào thùng rác?',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            return
+        if not self.window.close_documents() or not self.window.save_layout():
+            return
+        from trash import move
+
+        moved = 0
+        try:
+            for name in names:
+                move(self.window.vault, name)
+                moved += 1
+        except Exception as error:
+            QMessageBox.warning(self, 'Không chuyển hết ghi chú', f'Đã chuyển {moved}/{len(names)} ghi chú. {error}')
+        if moved:
+            self.window.layout_timer.stop()
+            self.window.vault = None
+            self.window.load(self.window.current_root)
+
     def trash_item(self,item,from_board=False):
         if not item or not self.window.vault:return
         relative=self.relative(item)
+        if self.window.vault.is_locked(relative, include_children=True):return
         message=('Xóa ghi chú “'+relative+'” khỏi vault? Ghi chú sẽ không còn hiển thị trên các bảng. Tệp được chuyển vào thùng rác của máy.' if from_board else 'Chuyển “'+relative+'” vào thùng rác? Có thể khôi phục sau.')
         choice=QMessageBox.question(self,'Xóa ghi chú khỏi vault' if from_board else 'Chuyển vào thùng rác',message,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)
         if choice!=QMessageBox.StandardButton.Yes:return
@@ -205,11 +361,12 @@ class Explorer(QTreeWidget):
     def rename(self,item):
         if not item: return
         relative=self.relative(item)
+        if self.window.vault.is_locked(relative, include_children=True):return
         note=bool(item.data(0,NOTE));is_board=bool(item.data(0,BOARD))
         name,ok=QInputDialog.getText(self,'Đổi tên','Tên mới:',text=Path(relative).stem if note or is_board else Path(relative).name)
         if ok:
             try:
-                self.window.vault.validate_name(name)
+                self.window.vault.validate_name(name, allow_final_dot=note)
                 destination=str(Path(relative).parent/(name.strip()+('.md' if note else '.vlaw' if is_board else '')))
                 self.relocate(relative,destination)
             except Exception as error: QMessageBox.warning(self,'Không đổi tên được',str(error))
@@ -245,7 +402,7 @@ class Explorer(QTreeWidget):
     def startDrag(self,supportedActions):
         item=self.currentItem()
         # Dragging out to the board remains available for notes only.
-        if not item or item.data(0,NOTE) is None:return
+        if not item or item.data(0,NOTE) is None or self.window.vault.is_locked(item.data(0, NOTE)):return
         from explorer_drag import MIME,drag_pixmap
         source=self.relative(item);mime=self.mimeData([item]);mime.setData(MIME,source.encode('utf-8'))
         drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(drag_pixmap(item,source));drag.setHotSpot(QPoint(20,18))

@@ -1,5 +1,5 @@
 """Release startup, local logs and recovery copies of unsaved documents."""
-import json,logging,sys,traceback,os
+import hashlib,json,logging,sys,traceback,os
 from datetime import datetime,timezone
 from pathlib import Path
 from PyQt6.QtCore import QStandardPaths
@@ -42,40 +42,75 @@ def configure_logging():
         else:sys.__excepthook__(kind,value,tb)
     sys.excepthook=exception_hook
 
+def recovery_path(window, suffix=''):
+    vault = str(window.vault.root) if window.vault else ''
+    key = hashlib.sha256(vault.encode()).hexdigest()[:16]
+    return data_dir() / 'recovery' / (key + suffix + '.json')
+
+
+def draft_snapshot(doc):
+    return {'path': doc.name, 'title': doc.title_field.text(),
+            'summary': doc.summary_field.text(), 'body': doc.input.toPlainText(),
+            'heading_prefix': getattr(doc, 'body_heading_prefix', '')}
+
+
+def write_recovery(window, target, documents):
+    atomic_write(target, json.dumps({
+        'version': 1, 'vault': str(window.vault.root) if window.vault else '',
+        'saved': datetime.now(timezone.utc).isoformat(), 'documents': documents,
+    }, ensure_ascii=False, indent=2))
+
+
 def save_recovery(window):
-    directory=data_dir()/'recovery'
-    vault=str(window.vault.root) if window.vault else ''
-    import hashlib
-    key=hashlib.sha256(vault.encode()).hexdigest()[:16]
-    documents=[]
-    for doc in window.documents.values():
-        if doc.input.toPlainText()!=doc.saved_source or doc.title_field.text()!=doc.card_title or doc.summary_field.text()!=doc.card_summary:
-            documents.append({'path':doc.name,'title':doc.title_field.text(),'summary':doc.summary_field.text(),
-                'body':doc.input.toPlainText(),'heading_prefix':getattr(doc,'body_heading_prefix','')})
-    target=directory/(key+'.json')
+    target = recovery_path(window)
+    documents = [draft_snapshot(doc) for doc in window.documents.values()
+                 if doc.input.toPlainText() != doc.saved_source or
+                 doc.title_field.text() != doc.card_title or doc.summary_field.text() != doc.card_summary]
     if documents:
-        atomic_write(target,json.dumps({'version':1,'vault':vault,'saved':datetime.now(timezone.utc).isoformat(),'documents':documents},ensure_ascii=False,indent=2))
-    elif target.exists():target.unlink()
+        write_recovery(window, target, documents)
+    else:
+        target.unlink(missing_ok=True)
+
+
+def retain_closed_draft(window, doc):
+    target = recovery_path(window, '-closed')
+    originals = json.loads(target.read_text(encoding='utf-8'))['documents'] if target.exists() else []
+    documents = [item for item in originals if item['path'] != doc.name]
+    write_recovery(window, target, [*documents, draft_snapshot(doc)])
+
 
 def offer_recovery(window):
-    import hashlib
     from PyQt6.QtWidgets import QMessageBox
-    if not window.vault:return
-    key=hashlib.sha256(str(window.vault.root).encode()).hexdigest()[:16]
-    target=data_dir()/'recovery'/(key+'.json')
-    if not target.exists():return
-    try:payload=json.loads(target.read_text(encoding='utf-8'))
-    except Exception:
-        logging.exception('Could not read recovery data');return
-    if payload.get('vault')!=str(window.vault.root) or not payload.get('documents'):return
-    answer=QMessageBox.question(window,'Bản nháp từ phiên trước',
-        'Tìm thấy '+str(len(payload['documents']))+' bản nháp chưa lưu. Khôi phục vào vùng soạn thảo để kiểm tra?\n'
-        'Chọn Không vẫn giữ một bản sao trong thư mục recovery.',QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No)
-    # Archive first; recovery never overwrites a Markdown file directly.
-    archive=target.with_name(target.stem+'-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')+'.archive.json')
-    target.rename(archive)
-    if answer==QMessageBox.StandardButton.Yes:
+    if not window.vault:
+        return
+    snapshots = []
+    for target in (recovery_path(window), recovery_path(window, '-closed')):
+        if not target.exists():
+            continue
+        try:
+            payload = json.loads(target.read_text(encoding='utf-8'))
+            if payload.get('vault') == str(window.vault.root) and payload.get('documents'):
+                snapshots.append((target, payload))
+        except Exception:
+            logging.exception('Could not read recovery data')
+    if not snapshots:
+        return
+    drafts = {}
+    for _, payload in sorted(snapshots, key=lambda item: item[1].get('saved', '')):
         for item in payload['documents']:
+            if isinstance(item.get('path'), str):
+                drafts[item['path']] = item
+    answer = QMessageBox.question(window, 'Bản nháp từ phiên trước',
+        'Tìm thấy '+str(len(drafts))+' bản nháp chưa lưu. Khôi phục vào vùng soạn thảo để kiểm tra?\n'
+        'Chọn Không vẫn giữ một bản sao trong thư mục recovery.',
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    for target, _ in snapshots:
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
+        archive = target.with_name(target.stem + '-' + stamp + '.archive.json')
+        target.rename(archive)
+        logging.info('Previous drafts archived at %s', archive)
+    if answer==QMessageBox.StandardButton.Yes:
+        for item in drafts.values():
             try:
                 if not all(isinstance(item.get(k),str) for k in ('path','title','summary','body')):continue
                 if not window.vault.path(item['path']).exists():continue
@@ -84,4 +119,3 @@ def offer_recovery(window):
                     doc.title_field.setText(item['title']);doc.summary_field.setText(item['summary']);doc.input.setPlainText(item['body'])
                     doc.autosave_timer.stop();doc.message.setText('Bản nháp khôi phục — chưa ghi vào tệp')
             except Exception:logging.exception('Could not restore a draft')
-    logging.info('Previous drafts archived at %s',archive)

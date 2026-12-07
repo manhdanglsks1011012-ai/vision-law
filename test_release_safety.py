@@ -54,6 +54,50 @@ class ReleaseSafetyTests(unittest.TestCase):
                     self.assertTrue(list(Path(state).rglob('*.archive.json')))
             finally:
                 with patch('app.QMessageBox.question',return_value=QMessageBox.StandardButton.Discard):w.close()
+    def test_failed_save_can_close_with_recovery_even_after_empty_autosave_tick(self):
+        from runtime import offer_recovery, save_recovery
+
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            vault = Vault(root)
+            name = vault.create('Điều 35')
+            original = vault.read(name)[0]
+            window = Window(root)
+            window.show()
+            window.prefs.set('autosave', True)
+            window.edit(name)
+            document = window.documents[name]
+            document.title_field.setText('Điều 35 rút gọn')
+            document.input.setPlainText('Nội dung chưa lưu')
+
+            def choose_draft(dialog):
+                chosen.return_value = next(button for button in dialog.buttons()
+                                           if button.text() == 'Giữ bản nháp và đóng')
+                return 0
+
+            try:
+                with patch('runtime.data_dir', return_value=Path(state)):
+                    with patch.object(document, 'save', return_value=False), \
+                         patch('app.QMessageBox.exec', choose_draft), \
+                         patch('app.QMessageBox.clickedButton') as chosen, \
+                         patch('app.QMessageBox.warning') as warning:
+                        with patch('runtime.atomic_write', side_effect=OSError('disk full')):
+                            self.assertFalse(document.close())
+                            warning.assert_called_once()
+                        self.assertIs(window.documents[name], document)
+                        self.assertTrue(document.close())
+                    self.assertNotIn(name, window.documents)
+                    save_recovery(window)
+                    with patch('app.QMessageBox.question', return_value=QMessageBox.StandardButton.Yes):
+                        offer_recovery(window)
+                    restored = window.documents[name]
+                    self.assertEqual(restored.title_field.text(), 'Điều 35 rút gọn')
+                    self.assertEqual(restored.input.toPlainText(), 'Nội dung chưa lưu')
+                    self.assertEqual(vault.read(name)[0], original)
+            finally:
+                window.prefs.set('autosave', False)
+                with patch('app.QMessageBox.question', return_value=QMessageBox.StandardButton.Discard):
+                    window.close()
+
     def test_committed_note_survives_process_kill(self):
         with tempfile.TemporaryDirectory() as d:
             script="from storage import Vault; import os,sys; v=Vault(sys.argv[1]); n=v.create('Atomic'); text,rev=v.read(n); v.save(n,'Đã lưu trước khi dừng đột ngột',rev); os._exit(0)"

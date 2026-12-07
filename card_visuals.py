@@ -58,7 +58,7 @@ def stack_pipes_by_length(items):
 def geometry_property(name):
     def get(self):return self.__dict__.get('_'+name)
     def set(self,value):
-        self.__dict__['_'+name]=value;self._text_rect_cache={};self._bounds_cache=None
+        self.__dict__['_'+name]=value;self._text_rect_cache={};self._bounds_cache=None;self._shape_cache=None
     return property(get,set)
 
 class PipeArrows(QGraphicsItem):
@@ -97,14 +97,14 @@ class Pipe(QGraphicsPathItem):
 
     def setData(self,key,value):
         super().setData(key,value)
-        self._text_rect_cache={};self._bounds_cache=None
+        self._text_rect_cache={};self._bounds_cache=None;self._shape_cache=None
     def setPath(self,path):
         if hasattr(self,'arrows'):self.arrows.prepareGeometryChange()
-        if hasattr(self,'board'):self.board._flow_revision=getattr(self.board,'_flow_revision',0)+1
-        self._flow_cache=None;self._arrow_segments=None
-        self._text_rect_cache={};self._bounds_cache=None
+        if getattr(self,'board',None) is not None:self.board._flow_revision=getattr(self.board,'_flow_revision',0)+1
+        self._flow_cache=None;self._arrow_segments=None;self._flow_length=None
+        self._text_rect_cache={};self._bounds_cache=None;self._shape_cache=None
         super().setPath(path)
-        self._text_rect_cache={};self._bounds_cache=None
+        self._text_rect_cache={};self._bounds_cache=None;self._shape_cache=None
     def text_rect(self,text,below=False):
         key=(text,below,self.target_side,self.label_slot,self.data(0))
         cache=getattr(self,'_text_rect_cache',None)
@@ -150,12 +150,19 @@ class Pipe(QGraphicsPathItem):
         return rect
 
     def shape(self):
-        from PyQt6.QtGui import QPainterPathStroker
-        stroker=QPainterPathStroker();stroker.setWidth(20)
-        path=stroker.createStroke(self.path())
-        if self.label: path.addRect(self.label_rect())
-        if self.note:path.addRect(self.note_rect())
-        return path
+        cached = getattr(self, '_shape_cache', None)
+        if cached is None:
+            from PyQt6.QtGui import QPainterPathStroker
+
+            stroker = QPainterPathStroker()
+            stroker.setWidth(20)
+            cached = stroker.createStroke(self.path())
+            if self.label:
+                cached.addRect(self.label_rect())
+            if self.note:
+                cached.addRect(self.note_rect())
+            self._shape_cache = cached
+        return cached
 
     def paint(self,painter,option,widget=None):
         path=self.path()
@@ -166,9 +173,10 @@ class Pipe(QGraphicsPathItem):
         painter.setPen(QPen(self.color.darker(260),11,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.darker(140),7,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin)); painter.drawPath(path)
         painter.setPen(QPen(self.color.lighter(120),1)); painter.drawPath(path)
-        for content,rect in [(self.label,self.label_rect()),(self.note,self.note_rect())]:
+        endpoint = path.pointAtPercent(1)
+        for content, below in ((self.label, False), (self.note, True)):
             if not content:continue
-            endpoint=path.pointAtPercent(1)
+            rect = self.text_rect(content, below)
             anchor=QPointF(max(rect.left(),min(rect.right(),endpoint.x())),max(rect.top(),min(rect.bottom(),endpoint.y())))
             leader=QColor(self.color);leader.setAlpha(135);painter.setPen(QPen(leader,1,Qt.PenStyle.DotLine));painter.drawLine(anchor,endpoint)
             painter.setPen(QPen(self.color,1))
@@ -179,8 +187,9 @@ class Pipe(QGraphicsPathItem):
             painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,text)
 
     def paint_arrows(self,painter):
-        path=self.path()
-        length=path.length()
+        length = getattr(self, '_flow_length', None)
+        if length is None:
+            length = self._flow_length = self.path().length()
         if length < 1: return
         painter.setPen(QPen(self.color.lighter(150),1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
         scale=max(.01,abs(painter.worldTransform().m11()))

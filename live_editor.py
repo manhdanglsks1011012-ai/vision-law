@@ -845,6 +845,9 @@ class LiveEditor(QTextEdit):
                 apply_spacing(self,block);block=block.next()
 
     def keyPressEvent(self,event):
+        if self.isReadOnly():
+            super().keyPressEvent(event)
+            return
         ctrl=bool(event.modifiers()&Qt.KeyboardModifier.ControlModifier)
         if ctrl and event.key() in (Qt.Key.Key_Z,Qt.Key.Key_Y):
             self.redo() if event.key()==Qt.Key.Key_Y or event.modifiers()&Qt.KeyboardModifier.ShiftModifier else self.undo()

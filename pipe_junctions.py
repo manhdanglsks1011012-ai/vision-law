@@ -22,16 +22,18 @@ class BranchPipe(Pipe):
 class PipeJunctions:
     def __init__(self,board):
         self.board=board;self.markers=[];self.marker_map={};self.items={};self.edge_items={};self.pending=None;self.armed=False;self.rewire=None;self.start=None
+        from junction_placement import JunctionPlacement
+        self.placement=JunctionPlacement(board)
         self.click_id=None;self.click_count=0;self.click_position=None
         self.click_timer=QTimer(board);self.click_timer.setSingleShot(True);self.click_timer.timeout.connect(self.finish_click)
-        self.timer=QTimer(board);self.timer.setSingleShot(True);self.timer.setInterval(3000);self.timer.setTimerType(Qt.TimerType.PreciseTimer);self.timer.timeout.connect(self.arm)
+        self.timer=QTimer(board);self.timer.setSingleShot(True);self.timer.setInterval(1000);self.timer.setTimerType(Qt.TimerType.PreciseTimer);self.timer.timeout.connect(self.arm)
     def data(self):return self.board.window.boards.get(self.board.window.active_board)
     def point(self,endpoint):
         if endpoint['kind']=='note':
             card=self.board.cards.get(endpoint['note']);return card.mapToScene(card.PORTS[endpoint['port']]) if card else None
         item=self.items.get(endpoint['id']) if endpoint['kind']=='branch' else self.edge_items.get(tuple(endpoint['edge']))
         if item is None or sip.isdeleted(item):return None
-        path=item.path();return path.pointAtPercent(path.percentAtLength(path.length()/2))
+        return self.placement.locate(item)[0]
     def endpoint_visible(self,endpoint):
         if endpoint['kind']=='note':item=self.board.cards.get(endpoint['note'])
         elif endpoint['kind']=='edge':item=self.edge_items.get(tuple(endpoint['edge']))
@@ -42,6 +44,9 @@ class PipeJunctions:
         from collections import deque
         if dirty_pairs is None:self.edge_items={tuple(item.data(0)):item for item in self.board.edges}
         if not self.board.window.active_board:return
+        displaced=self.placement.refresh(dirty_notes if dirty_pairs is not None else None)
+        if dirty_pairs is not None:
+            dirty_pairs=set(dirty_pairs)|{tuple(item.data(0)) for item in displaced if not isinstance(item,BranchPipe)}
         all_links=self.data().get('branch_links',[])
         if dirty_pairs is None:
             self._branch_links={link['id']:link for link in all_links};self._note_branches={};self._edge_branches={};self._branch_children={};self._loop_branches=set()
@@ -54,7 +59,7 @@ class PipeJunctions:
                 if link['source'].get('port') and link['source'].get('port')==link['target'].get('port'):self._loop_branches.add(identity)
             links=all_links;old=self.items;self.items={}
         else:
-            affected=set(self._loop_branches)
+            affected=set(self._loop_branches)|{item.branch_id for item in displaced if isinstance(item,BranchPipe)}
             for pair in dirty_pairs:affected.update(self._edge_branches.get(pair,()))
             for name in dirty_notes or ():affected.update(self._note_branches.get(name,()))
             queue=list(affected)
@@ -98,7 +103,7 @@ class PipeJunctions:
             if marker is None:marker=Junction(item,endpoint,item.color);self.board.scene().addItem(marker);marker_map[key]=marker
             marker.owner=item;marker.color=QColor(item.color);point=self.point(endpoint)
             if point is not None and point!=marker.pos():marker.setPos(point)
-            marker.setVisible(enabled and item.isVisible());marker.setOpacity(item.opacity())
+            marker.setVisible(enabled and item.isVisible() and self.placement.locate(item)[1]);marker.setOpacity(item.opacity())
         if dirty_pairs is None:
             for key in list(marker_map):
                 if key not in valid:
@@ -110,7 +115,7 @@ class PipeJunctions:
         if enabled==getattr(self,'_ports_enabled',None):return
         self._ports_enabled=enabled
         for marker in self.markers:
-            if not sip.isdeleted(marker) and not sip.isdeleted(marker.owner):marker.setVisible(enabled and marker.owner.isVisible())
+            if not sip.isdeleted(marker) and not sip.isdeleted(marker.owner):marker.setVisible(enabled and marker.owner.isVisible() and self.placement.locate(marker.owner)[1])
     def hit(self,point):
         if not self.board.connections_enabled():return None
         candidates=[]
@@ -128,9 +133,18 @@ class PipeJunctions:
     def attached(self,endpoint):return [(link['id'],field) for link in self.data().get('branch_links',[]) for field in ('source','target') if link[field]==endpoint]
     def arm(self):
         if self.pending:
-            if self.pending['kind']=='note':
-                source=self.pending;self.pending=None;self.board.start_connection((source['note'],source['port']))
-            self.armed=True;self.board.port_hold_ring.complete();self.board.window.statusBar().showMessage('Đã chọn nối nhánh mới • Chọn dấu + đích • Bấm nền hoặc Esc hủy')
+            endpoint, self.pending = self.pending, None
+            self.board.choose_rewire_at(endpoint, self.start)
+
+    def begin_rewire(self, endpoint, identity, field):
+        if not self.board.connections_enabled() or identity not in self.items:
+            return
+        self.pending = endpoint
+        self.rewire = (identity, field)
+        self.armed = True
+        self.items[identity].hide()
+        self.board.window.statusBar().showMessage('Chọn dấu + mới cho nhánh • Bấm nền hoặc Esc để hủy')
+
     def cancel(self):
         self.timer.stop();self.pending=None;self.rewire=None;self.armed=False;self.board.port_hold_ring.stop()
         from branch_graph import ordered_links
@@ -138,8 +152,21 @@ class PipeJunctions:
         for link in ordered_links(data):
             item=self.items.get(link['id'])
             if item is not None and not sip.isdeleted(item):item.setVisible(self.endpoint_visible(link['source']) and self.endpoint_visible(link['target']))
+    def endpoints_locked(self, *endpoints):
+        vault = self.board.window.vault
+        if not vault or not vault.locked_folders:
+            return False
+        return any(vault.is_locked(name) for endpoint in endpoints
+                   for name in endpoint_notes(self.data(), endpoint))
+
     def commit(self,source,target):
         if source==target:return
+        previous = self._branch_links.get(self.rewire[0]) if self.rewire else None
+        if self.endpoints_locked(source, target) or (
+            previous and self.endpoints_locked(previous['source'], previous['target'])
+        ):
+            self.board.cancel_connection()
+            return
         data=self.data();before=copy.deepcopy(data.get('branch_links',[]));self.board.history.commit()
         if self.rewire:
             identity,field=self.rewire;next(link for link in data['branch_links'] if link['id']==identity)[field]=copy.deepcopy(target)
@@ -176,8 +203,8 @@ class PipeJunctions:
             if self.note_source():self.commit(self.note_source(),hit)
             else:
                 self.pending=hit;self.start=event.position().toPoint();self.armed=not bool(self.attached(hit));self.board.quick_preview.hide()
-                if not self.armed:self.timer.start();self.board.port_hold_ring.start(hit,3000)
-                self.board.window.statusBar().showMessage('Chọn dấu + đích để nối nhánh • Giữ 3 giây nếu cổng đã có nhánh • Esc hủy')
+                if not self.armed:self.timer.start();self.board.port_hold_ring.start(hit,self.timer.interval())
+                self.board.window.statusBar().showMessage('Chọn dấu + đích để nối nhánh • Giữ 1 giây để chọn nhánh cần chuyển • Esc hủy')
             event.accept();return True
         item=self.board.itemAt(event.position().toPoint())
         if isinstance(item,BranchPipe):self.register_click(item.branch_id,event.position().toPoint());event.accept();return True
@@ -231,7 +258,8 @@ class PipeJunctions:
         identity=self.click_id;self.click_id=None;self.click_count=0
         if any(link['id']==identity for link in self.data().get('branch_links',[])):self.edit(identity)
     def remove(self,identity):
-        if self.board.view_only:return
+        link = self._branch_links.get(identity)
+        if self.board.view_only or not link or self.endpoints_locked(link['source'], link['target']):return
         self.board.history.commit();self.board.cancel_connection()
         self.data()['branch_links']=[link for link in self.data().get('branch_links',[]) if link['id']!=identity]
         prune(self.data());self.board.window.boards.save();self.board.redraw_edges();self.board.history.commit()
@@ -254,7 +282,8 @@ class PipeJunctions:
         self.board._branch_hover=True;self.board._branch_names=names;self.board._branch_identity=identity;self.board.viewport().update()
         self.board.power_flow.sync()
     def edit(self,identity):
-        if self.board.view_only:return
+        link = self._branch_links.get(identity)
+        if self.board.view_only or not link or self.endpoints_locked(link['source'], link['target']):return
         link=next((link for link in self.data().get('branch_links',[]) if link['id']==identity),None)
         if not link:return
         dialog=QDialog(self.board);dialog.setWindowTitle('Phân loại nhánh liên kết');layout=QVBoxLayout(dialog);title=QLabel(describe(self.data(),link['source'])+' → '+describe(self.data(),link['target']));title.setObjectName('connectionEndpoints');title.setTextFormat(Qt.TextFormat.PlainText);title.setWordWrap(True);title.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred);layout.addWidget(title);fields={}
