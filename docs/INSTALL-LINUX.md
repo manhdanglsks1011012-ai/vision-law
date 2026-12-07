@@ -1,4 +1,4 @@
-# Cài Vision law 1.1 cho Linux
+# Cài Vision law 1.2 cho Linux
 
 Bản này được build và kiểm tra trên Ubuntu 26.04 x86-64 (glibc 2.43). Không cần cài Python/PyQt6. Chưa xác nhận chạy trên Ubuntu 24.04, hệ khác hoặc Windows.
 
@@ -6,7 +6,7 @@ Trước khi dùng: đóng phiên Vision law cũ. Giữ bản sao vault ở nơi
 
 ## Cách khuyến nghị: cài cho tài khoản hiện tại
 
-1. Giải nén `vision-law-1.1.0-linux-x86_64.tar.gz`.
+1. Giải nén `vision-law-1.2.0-linux-x86_64.tar.gz`.
 2. Mở Terminal trong thư mục vừa giải nén và chạy `./install-user.sh`.
 3. Mở **Vision law** từ menu ứng dụng. Launcher phát triển cũ được thay thế và có bản sao dự phòng.
 
@@ -16,7 +16,7 @@ Gỡ bản cài cá nhân: chạy `./uninstall-user.sh` trong thư mục giải 
 
 ## Gói Debian/Ubuntu
 
-Có thể mở `vision-law_1.1.0_amd64.deb` bằng trình cài gói, hoặc dùng `sudo apt install ./vision-law_1.1.0_amd64.deb`. Gỡ bằng `sudo apt remove vision-law`. Ghi chú cá nhân không nằm trong gói và không bị gỡ theo ứng dụng.
+Có thể mở `vision-law_1.2.0_amd64.deb` bằng trình cài gói, hoặc dùng `sudo apt install ./vision-law_1.2.0_amd64.deb`. Gỡ bằng `sudo apt remove vision-law`. Ghi chú cá nhân không nằm trong gói và không bị gỡ theo ứng dụng.
 
 Nếu đã dùng launcher phát triển tại `~/.local/share/applications/vision-law.desktop`, launcher cá nhân có thể che launcher hệ thống. Dùng cách cài cá nhân ở trên để cập nhật launcher đó, hoặc lưu bản sao rồi bỏ launcher phát triển trước khi dùng gói .deb.
 
