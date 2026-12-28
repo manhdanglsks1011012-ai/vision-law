@@ -25,9 +25,9 @@ class HeadingSwitchTests(unittest.TestCase):
             self.assertIn('Question',e.visibleText());self.assertEqual(e.document().blockCount(),1)
             self.assertEqual(e.textCursor().position(),e.document().characterCount()-1)
             self.assertEqual(e.toPlainText(),('#'*level+' ' if level else '')+'**Question**')
-    def test_toolbar_on_raw_line_does_not_remove_selected_text(self):
+    def test_toolbar_on_rendered_heading_does_not_remove_selected_text(self):
         e=self.editor('# **Question**\n\nAfter');c=e.document().find('Question');e.setTextCursor(c);e.refresh_cursor_blocks()
-        # Force a source reveal before selecting the inner text.
+        # Clicking the heading keeps formatting rendered before selection.
         c.clearSelection();e.setTextCursor(c);e.refresh_cursor_blocks();c=e.document().find('Question');e.setTextCursor(c)
         toolbar=FormattingToolbar(e);self.addCleanup(toolbar.close)
         toolbar.headings.activated.emit(3)

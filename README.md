@@ -1,6 +1,6 @@
 # Vision law
 
-> **Bản phát hành hiện tại: Vision Law 1.2.0 cho Ubuntu 26.04 x86_64.**
+> **Bản phát hành hiện tại: Vision Law 1.3.0 cho Ubuntu 26.04 x86_64.**
 
 Ứng dụng ghi chú Markdown và tổ chức kiến thức trên bảng bo mạch, dành cho việc học và liên kết các khái niệm pháp luật.
 
@@ -22,6 +22,9 @@ Gói Linux được kiểm tra trên **Ubuntu 26.04 x86_64, glibc 2.43**. Không
 ## Chức năng chính
 
 - Ghi chú Markdown lưu trực tiếp trong thư mục vault; cây thư mục, tìm kiếm, đổi tên và thùng rác.
+- Bấm chuột phải vào thư mục để chọn **Nén dự án thành ZIP…**. Trong menu vault, chọn **Nhập dự án từ ZIP…** để mở gói trên máy khác.
+- Bôi đen văn bản để định dạng hoặc thêm bình luận. Di chuột lên đoạn có bình luận để đọc và chỉnh sửa.
+- Khôi phục các ghi chú đang mở khi khởi động lại và kéo tab để gộp hoặc tách cửa sổ ghi chú.
 - Bảng độc lập `.vlaw`: bố trí thẻ, nối đường ống có hướng, phân loại quan hệ và đặt chú giải.
 - Thẻ T1–T10 với màu sắc và phong cách vật phẩm game.
 - Lược đồ ghi chú: nội dung ở giữa, quan hệ đi/đến ở hai bên.

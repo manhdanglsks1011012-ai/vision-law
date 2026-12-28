@@ -28,6 +28,14 @@ class PipeInteractionTests(unittest.TestCase):
                 self.app.sendEvent(board.viewport(),event)
                 panel = board.pipe_preview_panel
                 self.assertTrue(panel.isVisible())
+                board.quick_preview.show_note(a)
+                self.assertTrue(board.quick_preview.isVisible())
+                self.assertFalse(panel.isVisible())
+                self.app.sendEvent(board.viewport(),event)
+                self.assertFalse(panel.isVisible())
+                board.quick_preview.hide()
+                self.app.sendEvent(board.viewport(),event)
+                self.assertTrue(panel.isVisible())
                 from PyQt6.QtWidgets import QLabel, QToolButton
                 labels = [label.text() for label in panel.findChildren(QLabel)]
                 for label in ('Từ', 'Đến', 'A', 'C', long.label):
@@ -43,6 +51,10 @@ class PipeInteractionTests(unittest.TestCase):
                     self.assertTrue(panel.isVisible())
                     self.assertEqual(panel.geometry(), original_geometry)
                     self.assertIs(panel.findChildren(QToolButton,'openPipeNote')[0], original_button)
+                with patch('pipe_preview.QCursor.pos',return_value=panel.mapToGlobal(panel.rect().topLeft())-QPointF(20,20).toPoint()):
+                    panel.show_pipe(short,point)
+                self.assertIn('B',[label.text() for label in panel.findChildren(QLabel) if label.isVisible()])
+                self.assertGreater(panel.height(),100)
                 with patch.object(w,'edit') as edit:
                     button = panel.findChildren(QToolButton,'openPipeNote')[0]
                     QTest.mouseClick(button, Qt.MouseButton.LeftButton)

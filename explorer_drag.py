@@ -48,4 +48,4 @@ def drag_pixmap(item,relative):
     painter.setPen(QPen(QColor('#a88bfa'),1));painter.setBrush(QColor(43,38,52,242));painter.drawRoundedRect(QRectF(1,1,width-2,56),8,8)
     icon('note' if relative.endswith('.md') else 'board' if relative.endswith('.vlaw') else 'folder').paint(painter,12,11,21,21)
     painter.setFont(font);painter.setPen(QColor('#eee8fa'));painter.drawText(43,24,metrics.elidedText(item.text(0),Qt.TextElideMode.ElideRight,width-55))
-    font.setPointSize(8);painter.setFont(font);painter.setPen(QColor('#b6a8cc'));painter.drawText(43,43,QFontMetrics(font).elidedText('Thả vào bảng để thêm · vào thư mục để chuyển' if relative.endswith('.md') else 'Thả vào thư mục để di chuyển',Qt.TextElideMode.ElideRight,width-55));painter.end();return pixmap
+    font.setPointSize(8);painter.setFont(font);painter.setPen(QColor('#b6a8cc'));painter.drawText(43,43,QFontMetrics(font).elidedText('Thả vào thư mục để chuyển · vào bảng để thêm thẻ',Qt.TextElideMode.ElideRight,width-55));painter.end();return pixmap

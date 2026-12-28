@@ -38,8 +38,27 @@ def literal_list_markers(text):
     return '\n'.join(lines)
 
 
+def prepare_table_breaks(source):
+    """Keep Markdown table rows intact while rendering line breaks inside cells."""
+    lines=source.split('\n')
+    separator=r'\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*'
+    for index in range(1,len(lines)):
+        if '|' not in lines[index] or '|' not in lines[index-1] or not re.fullmatch(separator,lines[index]):
+            continue
+        row=index-1
+        while row<len(lines) and lines[row].strip() and '|' in lines[row]:
+            parts=re.split(r'(`+[^\x60]*`+)',lines[row])
+            for part in range(0,len(parts),2):
+                parts[part]=re.sub(r'<br\s*/?>','\u2028',parts[part],flags=re.I)
+            lines[row]=''.join(parts)
+            row+=1
+    return '\n'.join(lines)
+
+
 def render_markdown(view,text):
     from table_merging import extract_spans,restore_spans
+    from inline_comments import split_comments
+    text=split_comments(text)[0]
     text,spans=extract_spans(text)
     if not hasattr(view,'scroll_sync'):
         from editor_scroll import ScrollRangeSync
@@ -76,7 +95,7 @@ def render_markdown(view,text):
         if cursor.blockFormat().hasProperty(QTextFormat.Property.BlockTrailingHorizontalRulerWidth):cursor.insertBlock(QTextBlockFormat(),QTextCharFormat())
         fragment=QTextDocument();fragment.setBaseUrl(document.baseUrl())
         fragment.setDefaultStyleSheet('p { margin:0; }')
-        fragment.setMarkdown('\n'.join(block))
+        fragment.setMarkdown(prepare_table_breaks('\n'.join(block)) if not fenced and not block[0].lstrip().startswith(('```','~~~')) else '\n'.join(block))
         first=cursor.block();first_format=fragment.firstBlock().blockFormat()
         cursor.insertFragment(QTextDocumentFragment(fragment))
         if first.isValid():QTextCursor(first).setBlockFormat(first_format)

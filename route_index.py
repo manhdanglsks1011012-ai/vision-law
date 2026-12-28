@@ -23,8 +23,9 @@ class Axis:
 class RouteIndex:
     def __init__(self,board):self.board=board;self.pending=set();self.overlay={};self.rebuild()
     def rebuild(self):
-        positions=[(name,card.x(),card.y()) for name,card in self.board.cards.items()]
-        self.axes=[Axis([(x,name,y,y+104) for name,x,y in positions]),Axis([(y,name,x,x+260) for name,x,y in positions])];self.overlay={};self.pending=set();self.count=len(positions)
+        positions=[(name,card.x(),card.y(),card.rect().width(),card.rect().height()) for name,card in self.board.cards.items()]
+        self.max_height=max((height for _,_,_,_,height in positions),default=0)
+        self.axes=[Axis([(x,name,y,y+height) for name,x,y,width,height in positions]),Axis([(y,name,x,x+width) for name,x,y,width,height in positions])];self.overlay={};self.pending=set();self.count=len(positions)
     def changed(self,name):self.pending.add(name)
     def prepare(self):
         if self.count!=len(self.board.cards) or len(self.pending|set(self.overlay))>128:self.rebuild();return
@@ -33,13 +34,13 @@ class RouteIndex:
             if card is None:self.rebuild();return
             if name not in self.overlay:
                 for axis in self.axes:axis.exclude(name)
-            self.overlay[name]=(card.x(),card.y())
+            self.overlay[name]=(card.x(),card.y(),card.rect().width(),card.rect().height())
         self.pending.clear()
     def query(self,vertical,low,high):
-        self.prepare();span=260 if vertical else 104;low-=span
+        self.prepare();span=260 if vertical else self.max_height;low-=span
         a,b=self.axes[0 if vertical else 1].query(low,high)
-        for x,y in self.overlay.values():
+        for x,y,width,height in self.overlay.values():
             coordinate=x if vertical else y
             if low<=coordinate<=high:
-                value=y if vertical else x;a=min(a,value);b=max(b,value+(104 if vertical else 260))
+                value=y if vertical else x;a=min(a,value);b=max(b,value+(height if vertical else width))
         return a,b

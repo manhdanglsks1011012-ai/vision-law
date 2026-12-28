@@ -36,13 +36,22 @@ def relocate_many(window, moves, extra_document=None):
     desk=getattr(window,'desk',None)
     if desk:desk.motion.animation.stop();desk.motion.clear_motion();desk._motion_depth+=1
     try:
+        original_core = extra_document.original_core if extra_document is not None else None
+        pending_titles = {
+            doc: (doc.title_field.text(), doc.autosave_timer.isActive())
+            for doc in documents
+            if doc.title_field.text() != doc.card_title and Path(mapped(doc.name)).stem == Path(doc.name).stem
+        }
         for doc in documents:
+            # The file move updates the stored title together with the filename.
             if not doc._save_content():return False
         if not window.save_layout():return False
         # Vault.relocate validates revisions and rolls back a failed multi-file move.
         window.board.history.commit()
         if len(moves) == 1:
-            vault.relocate(*moves[0])
+            # Saving edited content already backed up the pre-rename note.
+            preserve_backup = extra_document is not None and extra_document.original_core != original_core
+            vault.relocate(*moves[0], preserve_backup=preserve_backup)
         else:
             vault.relocate_paths(moves)
         history=window.board.history;history.tim.stop();history.key=None
@@ -64,7 +73,8 @@ def relocate_many(window, moves, extra_document=None):
             from note_images import set_context
             set_context(doc.input,vault.root,new_name);set_context(doc.preview,vault.root,new_name)
             doc.name=new_name;doc.revision=revision;doc.original_core=core;doc.metadata=''.join(m[0] for m in META.finditer(core))
-            for field,value in ((doc.title_field,title),(doc.summary_field,summary)):
+            draft_title, resume_autosave = pending_titles.get(doc, (title, False))
+            for field,value in ((doc.title_field,draft_title),(doc.summary_field,summary)):
                 blocked=field.blockSignals(True)
                 if field.text()!=value:field.setText(value)
                 field.blockSignals(blocked)
@@ -78,6 +88,9 @@ def relocate_many(window, moves, extra_document=None):
             doc.saved_source=body
             if hasattr(doc,'previous_source'):doc.previous_source=body
             doc.input.document().setModified(False);doc.autosave_timer.stop();doc.message.setText('Đã lưu')
+            if draft_title != title:
+                doc.message.setText('Đã lưu nội dung · tên đang chờ cập nhật')
+                if resume_autosave:doc.autosave_timer.start()
             doc.heading_label.setText(title)
             if hasattr(doc,'path_label'):doc.path_label.setText('GHI CHÚ / '+new_name)
             doc.setWindowTitle('Lược đồ · '+title+' — Vision law');doc.queue_render()
@@ -88,6 +101,10 @@ def relocate_many(window, moves, extra_document=None):
         scopes = window.vault_pref('search_folders', [])
         if scopes:
             window.set_vault_pref('search_folders', [mapped(path) for path in scopes])
+        open_filters = window.vault_pref('note_open_filters', {})
+        open_folder = open_filters.get('folder')
+        if open_folder and mapped(open_folder)!=open_folder:
+            window.set_vault_pref('note_open_filters', {**open_filters,'folder':mapped(open_folder)})
         folder=window.vault_pref('new_folder','')
         if folder and folder!='@selected':window.set_vault_pref('new_folder',mapped(folder))
         if incremental:refresh_renamed_note(window,mapped)
@@ -140,13 +157,14 @@ def refresh_renamed_note(window,mapped):
         index.outgoing={mapped(name):{mapped(n) for n in values} for name,values in index.outgoing.items()}
         index.incoming={mapped(name):{mapped(n) for n in values} for name,values in index.incoming.items()}
         index.stamps={mapped(name):value for name,value in index.stamps.items()}
-    changed=[];items={}
+    changed=[];items={};label_paths=set()
     for old,item in window.tree_items.items():
         name=mapped(old)
         if name!=old:
-            changed.append(name);item.setText(0,Path(name).stem);item.setData(0,Qt.ItemDataRole.UserRole,name);item.setToolTip(0,name)
+            changed.append(name);label_paths.update((old,name));item.setData(0,Qt.ItemDataRole.UserRole,name);item.setToolTip(0,name)
         items[name]=item
     window.tree_items=items
+    window.list.sync_file_labels(label_paths)
     board.cards={mapped(name):card for name,card in board.cards.items()}
     for name,card in board.cards.items():
         if card.name!=name:card.name=name;card.reload_text()

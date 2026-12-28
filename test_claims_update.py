@@ -99,12 +99,12 @@ class ClaimIntegrationTests(unittest.TestCase):
             self.assertEqual(v.read(a)[0],old);self.assertEqual(w.boards.get(w.active_board)['ports'][a+'\n'+b]['target'],'bottom')
             w.close()
 
-    def test_visual_markdown_reveal_without_dirty_and_table_resize_roundtrip(self):
+    def test_visual_markdown_stays_rendered_and_table_resize_roundtrip(self):
         source='**Tiêu đề**\n\n1\\. Mục đầu\n\n| A | B |\n|---|---|\n| x | y |'
         editor=LiveEditor(source);editor.resize(650,440);editor.show();self.addCleanup(editor.close)
         self.assertNotIn('**',editor.visibleText());self.assertIn('1. Mục đầu',editor.visibleText());self.assertEqual(len(editor.tables()),1)
         editor.setFocus();editor.moveCursor(QTextCursor.MoveOperation.Start);QTest.qWait(60)
-        self.assertIn('**Tiêu đề**',editor.visibleText());self.assertEqual(editor.toPlainText(),source)
+        self.assertNotIn('**Tiêu đề**',editor.visibleText());self.assertEqual(editor.toPlainText(),source)
         editor.moveCursor(QTextCursor.MoveOperation.End);QTest.qWait(60);self.assertNotIn('**Tiêu đề**',editor.visibleText());self.assertEqual(editor.toPlainText(),source)
         table=editor.tables()[0];editor.set_table_widths(table,[70,30]);text=editor.toPlainText();reloaded=LiveEditor(text);self.addCleanup(reloaded.close)
         self.assertEqual([c.rawValue() for c in reloaded.tables()[0].format().columnWidthConstraints()],[70,30])

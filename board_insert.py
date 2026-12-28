@@ -6,6 +6,7 @@ from PyQt6.QtGui import QColor,QPainter,QPen,QFont,QFontMetricsF
 from PyQt6.QtWidgets import (QDialog,QVBoxLayout,QLineEdit,QTreeWidget,QTreeWidgetItem,
     QLabel,QDialogButtonBox,QWidget,QMessageBox)
 from relation_types import ensure_categories
+from card_visuals import card_width, card_height
 
 PADDING=160
 SUGGESTION_GAP=PADDING+32
@@ -13,7 +14,7 @@ SUGGESTION_GAP=PADDING+32
 
 def bounds(data):
     result=QRectF()
-    for x,y in data['positions'].values():result=result.united(QRectF(x,y,260,104))
+    for name,(x,y) in data['positions'].items():result=result.united(QRectF(x,y,card_width(name),card_height(name)))
     for region in data.get('regions',[]):result=result.united(QRectF(*region['rect']))
     # Rails can extend beyond the outermost cards. Include their configured gap,
     # also for nested branch loops, so the footprint contains the whole diagram.
@@ -32,17 +33,20 @@ def bounds(data):
     result=result.adjusted(-margin,-margin,margin,margin)
     rail_bounds=QRectF(result);slots={};metrics=QFontMetricsF(QFont('Sans Serif',9))
     categories={c['id']:c['name'] for c in data.get('relation_categories',[])}
-    ports={'left':(0,52),'right':(260,52),'top':(130,0),'bottom':(130,104)}
     def labels(target,side,label,note,slot=0,source=None):
         nonlocal result
-        x,y=data['positions'][target];dx,dy=ports[side];end=QPointF(x+dx,y+dy)
+        x,y=data['positions'][target]
+        height=card_height(target);width=card_width(target)
+        dx,dy={'left':(0,height/2),'right':(width,height/2),
+               'top':(width/2,0),'bottom':(width/2,height)}[side]
+        end=QPointF(x+dx,y+dy)
         for text,below in ((label,False),(note,True)):
             if not text:continue
             width=min(360,metrics.horizontalAdvance(text)+20);shift=slot*36
             if side in ('left','right'):
                 rect=QRectF(end.x()-width-18 if side=='left' else end.x()+18,end.y()+12+shift if below else end.y()-40-shift,width,28)
-                if source and rect.intersects(QRectF(*data['positions'][source],260,104)):
-                    rect=QRectF(x+14,y+104+12+shift if below else y-40-shift,width,28)
+                if source and rect.intersects(QRectF(*data['positions'][source],card_width(source),card_height(source))):
+                    rect=QRectF(x+14,y+height+12+shift if below else y-40-shift,width,28)
             else:rect=QRectF(end.x()-width-14 if below else end.x()+14,end.y()-44-shift if side=='top' else end.y()+16+shift,width,28)
             result=result.united(rect)
     for a,b in data['edges']:
@@ -93,21 +97,22 @@ def merged(destination,source,offset):
 
 
 class BoardInsertPicker(QDialog):
-    def __init__(self,window):
-        super().__init__(window);self.setWindowTitle('Chèn bảng vào bảng hiện tại');self.resize(700,460)
+    def __init__(self,window, *, as_card=False):
+        self.as_card=as_card
+        super().__init__(window);self.setWindowTitle('Thêm thẻ bảng' if as_card else 'Chèn bảng vào bảng hiện tại');self.resize(700,460)
         self.window=window;layout=QVBoxLayout(self)
         self.search=QLineEdit();self.search.setPlaceholderText('Tìm tên bảng hoặc thư mục…');layout.addWidget(self.search)
         self.listing=QTreeWidget();self.listing.setHeaderLabels(['Bảng','Thư mục','Ghi chú']);self.listing.setRootIsDecorated(False);layout.addWidget(self.listing,1)
         self.info=QLabel();self.info.setWordWrap(True);layout.addWidget(self.info)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
-        self.place=buttons.button(QDialogButtonBox.StandardButton.Ok);self.place.setText('Chọn vị trí đặt')
+        self.place=buttons.button(QDialogButtonBox.StandardButton.Ok);self.place.setText('Thêm thẻ bảng' if as_card else 'Chọn vị trí đặt')
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Hủy');layout.addWidget(buttons)
         from pathlib import Path
         self.rows=[]
         for data in window.boards.data['boards']:
             if data['id']==window.active_board:continue
             path=window.boards.relative_path(data['id'])
-            if window.vault.is_locked(path) or any(window.vault.is_locked(name) for name in data['positions']):continue
+            if window.vault.is_locked(path) or (not as_card and any(window.vault.is_locked(name) for name in data['positions'])):continue
             item=QTreeWidgetItem([data['name'],str(Path(path).parent),str(len(data['positions']))])
             item.setData(0,Qt.ItemDataRole.UserRole,data['id']);item.setToolTip(0,path);self.listing.addTopLevelItem(item);self.rows.append(item)
         self.listing.setColumnWidth(0,300);self.listing.setColumnWidth(1,230)
@@ -126,8 +131,14 @@ class BoardInsertPicker(QDialog):
         identity=self.selected_id();message='Chọn bảng, sau đó di chuột trên bảng trắng để đặt sơ đồ.';valid=False
         if identity:
             data=self.window.boards.get(identity);target=self.window.boards.get(self.window.active_board)
+            if self.as_card:
+                path=self.window.boards.relative_path(identity)
+                valid=path not in target['positions']
+                self.info.setText('Nhấp đúp vào thẻ để mở bảng trong tab riêng.' if valid else 'Bảng này đã có thẻ.')
+                self.place.setEnabled(valid)
+                return
             overlap=set(data['positions'])&set(target['positions'])
-            missing=set(data['positions'])-set(self.window.names)
+            missing=set(data['positions'])-set(self.window.board_item_paths())
             locked = any(self.window.vault.is_locked(name) for name in data['positions'])
             valid=bool(data['positions']) and not overlap and not missing and not locked
             if locked:message='Bảng nguồn có ghi chú trong thư mục đã khóa.'
@@ -189,7 +200,7 @@ class BoardPlacement(QObject):
         if not w.active_board or self.board.view_only or identity==w.active_board:return False
         if w.vault.is_locked(w.boards.relative_path(identity)):return False
         source=deepcopy(w.boards.get(identity));target=w.boards.get(w.active_board)
-        if not source['positions'] or set(source['positions'])&set(target['positions']) or set(source['positions'])-set(w.names) or any(w.vault.is_locked(name) for name in source['positions']):return False
+        if not source['positions'] or set(source['positions'])&set(target['positions']) or set(source['positions'])-set(w.board_item_paths()) or any(w.vault.is_locked(name) for name in source['positions']):return False
         self.cancel();self.board.cancel_connection();self.board.regions.clear();self.board.quick_preview.hide();self.board.show_palette(None)
         self.source=source;self.target=target;self.identity=w.active_board;self.box=bounds(source)
         self.content_counts=(len(self.board.cards),len(self.board.edges),len(target.get('regions',[])))

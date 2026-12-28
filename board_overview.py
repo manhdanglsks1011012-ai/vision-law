@@ -4,7 +4,7 @@ from PyQt6.QtCore import QLineF,QPointF,Qt
 import math
 from PyQt6.QtWidgets import QGraphicsItem
 from PyQt6 import sip
-from card_visuals import COLORS
+from card_visuals import COLORS, NOTE_CARD_WIDTH, BOARD_CARD_SIDE
 
 class BoardOverview:
     def __init__(self,board):self.board=board;self.active=False;self.dirty=True;self.paths=None;self.counts=None
@@ -49,7 +49,7 @@ class BoardOverview:
         tiles,long_lines=self.paths
         if view is None:view=b.mapToScene(b.viewport().rect()).boundingRect()
         size=2048
-        left,right=math.floor((view.left()-260)/size),math.floor(view.right()/size);top,bottom=math.floor((view.top()-104)/size),math.floor(view.bottom()/size)
+        left,right=math.floor((view.left()-NOTE_CARD_WIDTH)/size),math.floor(view.right()/size);top,bottom=math.floor((view.top()-BOARD_CARD_SIDE)/size),math.floor(view.bottom()/size)
         if (right-left+1)*(bottom-top+1)<=max(1,len(tiles))*2:
             visible=[((x,y),tiles[(x,y)]) for x in range(left,right+1) for y in range(top,bottom+1) if (x,y) in tiles]
         else:visible=[((x,y),tile) for (x,y),tile in tiles.items() if left<=x<=right and top<=y<=bottom]

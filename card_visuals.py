@@ -6,6 +6,19 @@ from PyQt6.QtCore import Qt, QPointF, QLineF
 from PyQt6.QtGui import QColor, QPen, QPainterPath, QFont, QFontMetricsF, QPolygonF
 from PyQt6.QtWidgets import QGraphicsPathItem, QGraphicsItem
 
+NOTE_CARD_WIDTH = 260
+NOTE_CARD_HEIGHT = 104
+BOARD_CARD_SIDE = 156
+
+
+def card_height(name):
+    return BOARD_CARD_SIDE if Path(name).suffix.lower()=='.vlaw' else NOTE_CARD_HEIGHT
+
+
+def card_width(name):
+    return BOARD_CARD_SIDE if Path(name).suffix.lower()=='.vlaw' else NOTE_CARD_WIDTH
+
+
 OLD_TIER_COLORS=['#ad8aff','#61b5ff','#49d4c6','#87cf74','#ddce69','#f5b469','#ed8f79','#e98bc0','#ac9de8','#9ba9ba']
 PREVIOUS_TIER_COLORS=['#f06464','#f39452','#e7b94f','#e4d66a','#e58abb','#b18aff','#6aabf5','#5acbd0','#86bc83','#9ba0a8']
 COLORS=['#f06464','#e58abb','#f39452','#e7b94f','#e4d66a','#b18aff','#6aabf5','#5acbd0','#86bc83','#9ba0a8']

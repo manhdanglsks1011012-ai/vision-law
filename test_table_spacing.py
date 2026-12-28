@@ -1,7 +1,7 @@
 import unittest
 from PyQt6.QtWidgets import QApplication,QTextEdit
 from PyQt6.QtGui import QTextCursor
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QMimeData
 from PyQt6.QtTest import QTest
 from live_editor import LiveEditor
 from reading_view import render_markdown
@@ -20,6 +20,35 @@ class TableSpacingTests(unittest.TestCase):
             block=block.next()
         return found
     def serialize(self,e):e._dirty=True;e._source_cache=None;return e.toPlainText()
+    def test_insertion_line_is_not_saved_as_an_extra_blank(self):
+        for paste in (False, True):
+            for intentional_blanks in (0, 1):
+                with self.subTest(paste=paste, blanks=intentional_blanks):
+                    editor=LiveEditor('**Bảng tóm tắt**')
+                    editor.moveCursor(QTextCursor.MoveOperation.End)
+                    QTest.keyClick(editor,Qt.Key.Key_Return)
+                    if intentional_blanks:
+                        editor.insertPlainText('\n')
+                    if paste:
+                        mime=QMimeData()
+                        mime.setText(TABLE)
+                        editor.insertFromMimeData(mime)
+                    else:
+                        editor.insert_table(2,2)
+                    saved=editor.toPlainText()
+                    self.assertTrue(saved.startswith('**Bảng tóm tắt**'+'\n'*(2+intentional_blanks)+'|'))
+                    for _ in range(2):
+                        reopened=LiveEditor(saved)
+                        table=reopened.tables()[0]
+                        block=reopened.document().findBlock(table.firstPosition()).previous()
+                        count=0
+                        while block.isValid() and not block.text():
+                            if not block.blockFormat().property(TABLE_SPACER):count+=1
+                            block=block.previous()
+                        self.assertEqual(count,intentional_blanks)
+                        saved=self.serialize(reopened)
+                        reopened.close()
+                    editor.close()
     def test_table_separator_is_not_an_extra_visible_paragraph(self):
         for source in (TABLE,'Before\n\n'+TABLE+'\n\nAfter'):
             with self.subTest(source=source):

@@ -26,6 +26,7 @@ class NotePicker(QDialog):
         super().__init__(window)
         self.window = window
         self.board_to_insert=None
+        self.board_card_to_insert=None
         self.setWindowTitle('Thêm ghi chú / thư mục / bảng')
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -77,8 +78,10 @@ class NotePicker(QDialog):
         layout.addWidget(self.empty)
 
         actions = QHBoxLayout()
-        self.insert_board_button=QPushButton('Chèn bảng khác…')
-        self.insert_board_button.clicked.connect(self.choose_board);actions.addWidget(self.insert_board_button)
+        self.insert_board_button=QPushButton('Chèn sơ đồ bảng…')
+        card_button=QPushButton('Thêm thẻ bảng…')
+        card_button.clicked.connect(lambda:self.choose_board(as_card=True));actions.addWidget(card_button)
+        self.insert_board_button.clicked.connect(lambda:self.choose_board());actions.addWidget(self.insert_board_button)
         for label, callback in (
             ('Chọn tất cả kết quả', self.select_visible),
             ('Bỏ chọn', self.clear_checks),
@@ -110,11 +113,15 @@ class NotePicker(QDialog):
         available = self.screen().availableGeometry()
         self.resize(min(900, available.width() - 40), min(620, available.height() - 60))
 
-    def choose_board(self):
+    def choose_board(self, *, as_card=False):
         from board_insert import BoardInsertPicker
-        picker=BoardInsertPicker(self.window)
-        if picker.exec()==QDialog.DialogCode.Accepted:
-            self.board_to_insert=picker.selected_id();self.accept()
+        picker=BoardInsertPicker(self.window, as_card=True) if as_card else BoardInsertPicker(self.window)
+        try:
+            if picker.exec()==QDialog.DialogCode.Accepted:
+                if as_card:self.board_card_to_insert=picker.selected_id()
+                else:self.board_to_insert=picker.selected_id()
+                self.accept()
+        finally:picker.deleteLater()
 
     def populate_folders(self):
         self.folder.clear()

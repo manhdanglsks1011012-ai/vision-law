@@ -13,6 +13,42 @@ class BoardFileTests(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.tmp.cleanup)
         QSettings.setDefaultFormat(QSettings.Format.IniFormat);QSettings.setPath(QSettings.Format.IniFormat,QSettings.Scope.UserScope,cls.tmp.name)
         cls.app=QApplication.instance() or QApplication([])
+
+    def test_same_name_note_and_board_show_extensions_until_renamed(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault=Vault(root);note=vault.create('Main idea')
+            window=Window(root)
+            try:
+                identity=window.boards.create('Main idea')
+                window.reload()
+                self.assertEqual(window.tree_items[note].text(0),'Main idea.md')
+                self.assertEqual(window.board_tree_items[identity].text(0),'Main idea.vlaw')
+                self.assertTrue(window.list.relocate(note,'Outline.md'))
+                self.assertEqual(window.tree_items['Outline.md'].text(0),'Outline')
+                self.assertEqual(window.board_tree_items[identity].text(0),'Main idea')
+            finally:window.close()
+
+    def test_unrelated_locked_legacy_board_does_not_block_note_rename(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            vault.create_folder('Locked')
+            old = vault.create('A')
+            board = vault.root / 'Locked' / 'Legacy.vlaw'
+            payload = {'format': 'vision-law-board', 'board': {'name': 'Legacy', 'positions': {}, 'edges': []}}
+            board.write_text(json.dumps(payload))
+            original = board.read_bytes()
+            vault.locked_folders = {'Locked'}
+
+            vault.relocate(old, 'B.md')
+            self.assertTrue(vault.path('B.md').exists())
+            self.assertEqual(board.read_bytes(), original)
+
+            payload['board']['positions']['B.md'] = [0, 0]
+            board.write_text(json.dumps(payload))
+            with self.assertRaises(PermissionError):
+                vault.relocate('B.md', 'C.md')
+            self.assertTrue(vault.path('B.md').exists())
+
     def test_legacy_migration_independent_file_conflict_and_rename(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('A');b=v.create('B');v.layout_path.parent.mkdir(exist_ok=True)

@@ -1,7 +1,7 @@
-"""Visual Markdown editor with contextual source reveal and editable tables.
+"""Visual Markdown editor with editable tables.
 
-The document is a view. Presentation-only source reveal never modifies the
-Markdown model, triggers autosave, or enters the source undo history.
+The document is a view. Rendering typed Markdown never triggers autosave
+or enters the source undo history on its own.
 """
 import re,json,time,math
 from contextlib import contextmanager
@@ -61,7 +61,8 @@ def inline_source(block):
             if fmt.fontItalic():value='*'+value+'*'
             if fmt.fontUnderline() and not fmt.isAnchor():value='<u>'+value+'</u>'
             if fmt.fontStrikeOut():value='~~'+value+'~~'
-            if fmt.background().style()!=Qt.BrushStyle.NoBrush and fmt.background().color().alpha()>0:value='=='+value+'=='
+            if fmt.background().style()!=Qt.BrushStyle.NoBrush and fmt.background().color().alpha()>0:
+                value=re.sub(r'\S(?:[^\n]*\S)?',lambda match:'=='+match[0]+'==',value)
         if fmt.isAnchor() and fmt.anchorHref():value='['+value+']('+fmt.anchorHref()+')'
         if fmt.isImageFormat():
             from note_images import image_source
@@ -104,6 +105,8 @@ class LiveEditor(QTextEdit):
         self.setPlaceholderText('Viết nội dung ở đây…')
         from note_images import set_context
         set_context(self,vault_root,note_path)
+        from inline_comments import InlineComments
+        self.inline_comments=InlineComments(self)
         self.setPlainText(text)
         self.textChanged.connect(self._edited)
         self.cursorPositionChanged.connect(self._queue_reveal)
@@ -112,11 +115,26 @@ class LiveEditor(QTextEdit):
         from note_images import ImageTools
         self.images=ImageTools(self)
 
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'inline_comments'):
+            self.inline_comments.resize_popup()
+
+    def scrollContentsBy(self, dx, dy):
+        super().scrollContentsBy(dx, dy)
+        # Scrolling to keep the caret visible can happen while typing.
+        # Refresh the editor surface after Qt shifts the existing pixels.
+        self.viewport().update()
+
     def setPlainText(self,text):
         if hasattr(self,'images'):
             self.images.grip.finish();self.images.hide()
-        text=normalize_legacy_footnotes(normalize_pasted_links(str(text)));blocked=self.blockSignals(True);self._loading=True
-        self._original=text;self._dirty=False;self._raw_number=None;self._source_cache=None
+        from inline_comments import split_comments,comment_suffix
+        raw,comments=split_comments(str(text))
+        text=normalize_legacy_footnotes(normalize_pasted_links(raw))
+        blocked=self.blockSignals(True);self._loading=True
+        self._original=text+comment_suffix(comments)
+        self._dirty=False;self._raw_number=None;self._source_cache=None
         widths=WIDTHS.search(text)
         visible=WIDTHS.sub('',text)
         from table_merging import extract_spans
@@ -134,10 +152,11 @@ class LiveEditor(QTextEdit):
                         self.set_table_widths(table,values['columns']);f=table.format();f.setWidth(QTextLength(QTextLength.Type.PercentageLength,float(values.get('width',100))));table.setFormat(f)
                     else:self.set_table_widths(table,values)
             except (ValueError,TypeError):pass
+        self.inline_comments.restore(comments)
         apply_accents(self)
         self.document().setModified(False);self._loading=False;self.blockSignals(blocked)
         self.setCurrentCharFormat(QTextCharFormat())
-        self._states=[text];self._state_index=0;self._history_time=0;self._history_kind=None
+        self._states=[self._original];self._state_index=0;self._history_time=0;self._history_kind=None
         self._views=[self._capture_view()]
         if not blocked:
             self._loading=True;self.textChanged.emit();self._loading=False
@@ -159,7 +178,10 @@ class LiveEditor(QTextEdit):
                         cell=table.cellAt(row,col)
                         if cell.row()!=row or cell.column()!=col:values.append('');continue
                         b=cell.firstCursorPosition().block();parts=[]
-                        while b.isValid() and b.position()<cell.lastCursorPosition().position():parts.append(inline_source(b));b=b.next()
+                        end=cell.lastCursorPosition().position()
+                        while b.isValid() and b.position()<=end:
+                            parts.append(inline_source(b))
+                            b=b.next()
                         if cell.rowSpan()>1 or cell.columnSpan()>1:table_spans.append({'row':row,'column':col,'rows':cell.rowSpan(),'columns':cell.columnSpan(),'content':'\n\n'.join(parts)})
                         values.append('<br>'.join(parts).replace('\n','<br>'))
                     rows.append('| '+' | '.join(values)+' |')
@@ -213,7 +235,7 @@ class LiveEditor(QTextEdit):
         if self._hidden:result+='\n'+''.join(self._hidden)
         if widths:result+='\n<!-- vision-law-table-widths: '+json.dumps(widths,separators=(',',':'))+' -->'
         if any(entry['cells'] for entry in spans):result+='\n<!-- vision-law-table-spans: '+json.dumps(spans,separators=(',',':'))+' -->'
-        return result
+        return result+self.inline_comments.suffix()
 
     def toPlainText(self):
         if not self._dirty:return self._original
@@ -294,6 +316,8 @@ class LiveEditor(QTextEdit):
                 cursor=QTextCursor(self.document());limit=self.document().characterCount()-1
                 cursor.setPosition(min(view['anchor'],limit));cursor.setPosition(min(view['position'],limit),QTextCursor.MoveMode.KeepAnchor)
                 self.setTextCursor(cursor);self.verticalScrollBar().setValue(view['scroll'])
+                from inline_comments import split_comments
+                self.inline_comments.restore(split_comments(text)[1])
                 apply_accents(self)
             self._state_index=index;self._history_time=0;self._history_kind=None
             self.document().setModified(True)
@@ -319,7 +343,9 @@ class LiveEditor(QTextEdit):
         number=cursor.blockNumber();offset=cursor.positionInBlock()
         if number==self._raw_number and self.hasFocus():return
         old=self._raw_number
-        if old is None and not has_source_markup(cursor.block()):return
+        if old is None:return
+        from inline_comments import split_comments
+        comments=split_comments(self.inline_comments.suffix())[1]
         self._raw_number=None
         self._loading=True;blocked=self.blockSignals(True);was_modified=self.document().isModified()
         try:
@@ -341,14 +367,6 @@ class LiveEditor(QTextEdit):
             if not target.isValid():return
             c=QTextCursor(target);fmt=c.blockFormat()
             if fmt.property(RAW):self._raw_number=number
-            if self.hasFocus() and not c.currentTable() and not target.textList() and fmt.property(QTextFormat.Property.BlockCodeLanguage) is None:
-                source=inline_source(target)
-                if fmt.headingLevel():source='#'*fmt.headingLevel()+' '+source
-                if fmt.property(DEFINITION):source='[^'+str(fmt.property(DEFINITION))+']: '+source.lstrip(' ')
-                elif fmt.property(CONTINUATION):source='    '+source.lstrip(' ')
-                if has_source_markup(target) and source!=target.text():
-                    c.movePosition(QTextCursor.MoveOperation.StartOfBlock);c.movePosition(QTextCursor.MoveOperation.EndOfBlock,QTextCursor.MoveMode.KeepAnchor);c.insertText(source,QTextCharFormat())
-                    f=QTextBlockFormat();f.setProperty(RAW,True);c.setBlockFormat(f);self._raw_number=number
             target=target if target.isValid() else cursor.block()
             c=QTextCursor(target)
             c.setPosition(min(target.position()+offset,target.position()+target.length()-1));self.setTextCursor(c)
@@ -358,6 +376,7 @@ class LiveEditor(QTextEdit):
                 previous=self.document().findBlockByNumber(old)
                 if previous.isValid():apply_spacing(self,previous)
             apply_spacing(self,self.textCursor().block())
+            if comments:self.inline_comments.restore(comments,reset_ui=False)
             apply_accents(self)
             self.document().setModified(was_modified);self.blockSignals(blocked);self._loading=False
 
@@ -366,6 +385,24 @@ class LiveEditor(QTextEdit):
         super().focusOutEvent(event)
         # Leaving for toolbar must preserve a selected range.
         if not self.textCursor().hasSelection():self._reveal_timer.start(25)
+
+    def selection_has_highlight(self):
+        cursor=self.textCursor()
+        start,end=cursor.selectionStart(),cursor.selectionEnd()
+        if start==end:return False
+        block=self.document().findBlock(start)
+        while block.isValid() and block.position()<end:
+            fragments=block.begin()
+            while not fragments.atEnd():
+                fragment=fragments.fragment()
+                fragments+=1
+                if fragment.position()>=end:break
+                if fragment.position()+fragment.length()<=start:continue
+                background=fragment.charFormat().background()
+                if background.style()!=Qt.BrushStyle.NoBrush and background.color().alpha()>0:
+                    return True
+            block=block.next()
+        return False
 
     @edit_action
     def _format(self,kind):
@@ -382,7 +419,10 @@ class LiveEditor(QTextEdit):
         elif kind=='italic':fmt.setFontItalic(not current.fontItalic())
         elif kind=='underline':fmt.setFontUnderline(not current.fontUnderline())
         elif kind=='strike':fmt.setFontStrikeOut(not current.fontStrikeOut())
-        elif kind=='highlight':fmt.setBackground(QColor('#665522') if current.background().style()==Qt.BrushStyle.NoBrush or current.background().color().alpha()==0 else Qt.GlobalColor.transparent)
+        elif kind=='highlight':
+            highlighted=self.selection_has_highlight() if cursor.hasSelection() else (
+                current.background().style()!=Qt.BrushStyle.NoBrush and current.background().color().alpha()>0)
+            fmt.setBackground(Qt.GlobalColor.transparent if highlighted else QColor('#665522'))
         elif kind=='code':fmt.setFontFixedPitch(not current.fontFixedPitch())
         cursor.mergeCharFormat(fmt);self.mergeCurrentCharFormat(fmt)
     def wrap(self,marker):
@@ -459,10 +499,27 @@ class LiveEditor(QTextEdit):
         total=sum(values);f=table.format()
         if not f.width().rawValue():f.setWidth(QTextLength(QTextLength.Type.PercentageLength,100))
         f.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength,x/total*100) for x in values]);table.setFormat(f)
+    def mark_table_insertion_line(self, block):
+        """The empty paragraph used to insert a table is its boundary, not a gap."""
+        from table_spacing import TABLE_SPACER, ordinary_empty
+        from reading_view import apply_spacing
+        if not block.isValid() or not ordinary_empty(block):
+            return
+        following = block.next()
+        if not following.isValid() or not QTextCursor(following).currentTable():
+            return
+        fmt = block.blockFormat()
+        fmt.setProperty(TABLE_SPACER, True)
+        QTextCursor(block).setBlockFormat(fmt)
+        apply_spacing(self, block)
+
     @edit_action
     def insert_table(self,rows=3,columns=3):
         self._history_time=0;c=self.textCursor();fmt=QTextTableFormat();fmt.setHeaderRowCount(1);fmt.setBorder(1);fmt.setCellPadding(7);fmt.setCellSpacing(0);fmt.setBorderBrush(QColor('#736d7c'))
-        table=c.insertTable(rows,columns,fmt);self.set_table_widths(table,[100/columns]*columns);self.setTextCursor(table.cellAt(0,0).firstCursorPosition());self.setFocus();return table
+        insertion_line = c.block()
+        table=c.insertTable(rows,columns,fmt)
+        self.mark_table_insertion_line(insertion_line)
+        self.set_table_widths(table,[100/columns]*columns);self.setTextCursor(table.cellAt(0,0).firstCursorPosition());self.setFocus();return table
     @edit_action
     def table_operation(self,op):
         if self.isReadOnly() and op not in ('select-row','select-column','select-table'):return
@@ -654,7 +711,11 @@ class LiveEditor(QTextEdit):
         if re.search(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$',text,re.MULTILINE):
             from reading_view import render_markdown
             temporary=QTextEdit();render_markdown(temporary,text)
-            cursor=self.textCursor();cursor.insertFragment(QTextDocumentFragment(temporary.document()));self.setTextCursor(cursor);temporary.deleteLater()
+            cursor=self.textCursor()
+            insertion_line=cursor.block()
+            cursor.insertFragment(QTextDocumentFragment(temporary.document()))
+            self.mark_table_insertion_line(insertion_line)
+            self.setTextCursor(cursor);temporary.deleteLater()
             return
         # Prefer the actual rich table over link/footnote text from the same clipboard.
         if source.hasHtml() and re.search(r'<table\b',source.html(),re.IGNORECASE):
@@ -719,6 +780,7 @@ class LiveEditor(QTextEdit):
         if abs(x-rect.right())<7:return table,-1,rect.width(),[table.format().width().rawValue() or 100]
         return None
     def mousePressEvent(self,event):
+        self.inline_comments.toolbar.hide()
         self._whole_table_selection=None
         self._word_drag_anchor=None
         if event.button()==Qt.MouseButton.LeftButton and not event.modifiers():
@@ -742,6 +804,7 @@ class LiveEditor(QTextEdit):
         link=self._link_at(event.position().toPoint());self.viewport().setToolTip(link)
         self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if link and event.modifiers()&Qt.KeyboardModifier.ControlModifier else Qt.CursorShape.SplitHCursor if self._table_boundary(event.position().toPoint()) else Qt.CursorShape.IBeamCursor)
         super().mouseMoveEvent(event)
+        if not event.buttons():self.inline_comments.hover(event.position().toPoint())
         if getattr(self,'_word_drag_anchor',None) is not None and event.buttons()&Qt.MouseButton.LeftButton and not event.modifiers():
             from word_selection import select_words
             select_words(self,self._word_drag_anchor,self.cursorForPosition(event.position().toPoint()).position())
@@ -749,6 +812,7 @@ class LiveEditor(QTextEdit):
     def mouseDoubleClickEvent(self,event):
         self._word_drag_anchor=None
         super().mouseDoubleClickEvent(event)
+        self.inline_comments.show_toolbar()
 
     def _resize_table(self,event):
         if self._resize:
@@ -775,12 +839,14 @@ class LiveEditor(QTextEdit):
             select_words(self,self._word_drag_anchor,self.cursorForPosition(event.position().toPoint()).position())
         self._word_drag_anchor=None
         if self.highlight_mode and event.button()==Qt.MouseButton.LeftButton:self.paint_highlight()
+        if event.button()==Qt.MouseButton.LeftButton:self.inline_comments.show_toolbar()
 
     def contextMenu(self):
         from icons import icon
         menu=QMenu(self);menu.setStyleSheet('QMenu {padding:7px; border:1px solid #48434d; border-radius:8px;} QMenu::item {padding:7px 28px 7px 24px;}')
         formatting=menu.addMenu(icon('format'),'Định dạng');paragraph=menu.addMenu(icon('paragraph'),'Đoạn văn');insert=menu.addMenu(icon('insert'),'Chèn')
-        for label,marker in [('In đậm','**'),('In nghiêng','*'),('Gạch chân','<u>'),('Gạch bỏ','~~'),('Tô sáng','=='),('Mã nội dòng','`')]:formatting.addAction(label,lambda checked=False,m=marker:self.wrap(m))
+        highlight_label='Bỏ tô sáng' if self.selection_has_highlight() else 'Tô sáng'
+        for label,marker in [('In đậm','**'),('In nghiêng','*'),('Gạch chân','<u>'),('Gạch bỏ','~~'),(highlight_label,'=='),('Mã nội dòng','`')]:formatting.addAction(label,lambda checked=False,m=marker:self.wrap(m))
         for level in range(1,7):paragraph.addAction('Tiêu đề '+str(level),lambda checked=False,n=level:self.heading(n))
         paragraph.addAction('Văn bản thường',lambda:self.heading(0));paragraph.addSeparator()
         paragraph.addAction('Danh sách gạch đầu dòng',lambda:self.make_list());paragraph.addAction('Danh sách đánh số',lambda:self.make_list(True));paragraph.addAction('Danh sách công việc',lambda:self.make_list(task=True));paragraph.addAction('Trích dẫn',self.quote)
@@ -818,7 +884,10 @@ class LiveEditor(QTextEdit):
         if fragment is not None:
             cursor=self.textCursor();cursor.removeSelectedText()
             if cursor.block().text().strip():cursor.insertBlock()
-            cursor.insertFragment(fragment);self.setTextCursor(cursor)
+            insertion_line=cursor.block()
+            cursor.insertFragment(fragment)
+            self.mark_table_insertion_line(insertion_line)
+            self.setTextCursor(cursor)
             from reading_view import apply_spacing
             normalize_tables(self.document());apply_spacing(self)
             return

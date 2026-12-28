@@ -234,6 +234,9 @@ class Dossier(Editor):
             from note_focus import NoteFocus
             self.note_focus=NoteFocus(self)
         self.note_focus.restore()
+        comments=self.input.inline_comments
+        if comments.editing and comments.popup.isVisible():
+            comments.field.setFocus()
 
     def set_content_only(self,enabled):
         for side in self.panels:self.panels[side][0].setVisible(not enabled)
@@ -251,7 +254,8 @@ class Dossier(Editor):
     def guard_links(self):
         text=self.input.toPlainText()
         from live_editor import WIDTHS
-        if WIDTHS.sub('',text).count('[[')>WIDTHS.sub('',self.previous_source).count('[['):
+        from inline_comments import split_comments
+        if WIDTHS.sub('',split_comments(text)[0]).count('[[')>WIDTHS.sub('',split_comments(self.previous_source)[0]).count('[['):
             position=self.input.textCursor().position()
             self.input.blockSignals(True)
             self.input.setPlainText(self.previous_source)
@@ -292,6 +296,7 @@ class Dossier(Editor):
         board=self.window.boards.get(self.board_id);names={c['id']:c['name'] for c in self.config('out')}
         for key,ids in board.get('edge_categories',{}).items():
             source,target=key.split('\n')
+            if any(Path(name).suffix.lower()=='.vlaw' for name in (source,target)):continue
             if not self.window.vault.is_locked(source) and self.window.vault.path(source).exists() and 'note:manual' in read_manifest(self.window.vault.read(source)[0]).get(target,{}):
                 note_reference(self.window.vault,source,target,[names[i] for i in ids if i in names])
         self.window.boards.save()
@@ -373,8 +378,11 @@ class Dossier(Editor):
 
     def relation_card(self,record,side):
         other=record['other']
-        try:title,summary=details(self.window.vault.read(other)[0],other)
-        except OSError:title,summary=Path(other).stem,'Tệp không còn tồn tại'
+        if Path(other).suffix.lower()=='.vlaw':
+            title,summary=Path(other).stem,'Mở bảng'
+        else:
+            try:title,summary=details(self.window.vault.read(other)[0],other)
+            except OSError:title,summary=Path(other).stem,'Tệp không còn tồn tại'
         row=QWidget();row.setObjectName('referenceRow')
         layout=QHBoxLayout(row);layout.setContentsMargins(3,0,3,0);layout.setSpacing(5)
         bullet=QLabel('·');bullet.setObjectName('muted');layout.addWidget(bullet)
@@ -415,7 +423,7 @@ class Dossier(Editor):
 
     def relation_menu(self,record,side):
         menu=QMenu(self)
-        menu.addAction('Mở ghi chú',lambda:self.window.edit(record['other']))
+        menu.addAction('Mở bảng' if Path(record['other']).suffix.lower()=='.vlaw' else 'Mở ghi chú',lambda:self.window.edit(record['other']))
         menu.addAction('Sao chép đường dẫn',lambda:self.window.copy_path(record['other']))
         editable = not any(self.window.vault.is_locked(name) for name in record['pair'])
         if editable:
@@ -442,7 +450,8 @@ class Dossier(Editor):
             for field in ('ports','edge_categories','edge_styles'):board.get(field,{}).pop(key,None)
         self.window.boards.save()
         from portable_refs import note_reference
-        note_reference(self.window.vault,*pair,remove=True)
+        if all(Path(name).suffix.lower()=='.md' for name in pair):
+            note_reference(self.window.vault,*pair,remove=True)
         for doc in self.window.documents.values():
             if doc.name==pair[0]:
                 # Reload only hidden/legacy references through the normal editor load.

@@ -73,7 +73,7 @@ class Boards:
         def path(value):
             if not isinstance(value,str) or not value or '\\' in value or any(ord(c)<32 for c in value):fail()
             p=Path(value)
-            if p.is_absolute() or '..' in p.parts or any(part.startswith('.') for part in p.parts) or p.suffix.lower()!='.md':fail()
+            if p.is_absolute() or '..' in p.parts or any(part.startswith('.') for part in p.parts) or p.suffix.lower() not in ('.md','.vlaw'):fail()
         def point(value):
             if not isinstance(value,list) or len(value)!=2 or not all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) for v in value):fail()
         if not isinstance(board,dict) or not all(k in board for k in ('id','name','positions','edges')):fail()
@@ -117,6 +117,9 @@ class Boards:
     def make(name,positions=None):return {'id':uuid.uuid4().hex,'name':name,'positions':positions or {},'edges':[]}
     def get(self,identity):return next(b for b in self.data['boards'] if b['id']==identity)
     def relative_path(self,identity):return self._files[identity]
+    def item_paths(self):return self._files.values()
+    def identity_for_path(self,path):
+        return next((identity for identity,relative in self._files.items() if relative==path),None)
     def allocate(self,name,folder=''):
         self.vault.require_unlocked(folder)
         name=name.strip().removesuffix('.vlaw')

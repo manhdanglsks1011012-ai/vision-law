@@ -8,7 +8,7 @@ from branch_graph import note_endpoint,describe
 class NoteConnectPicker(NoteOpenPicker):
     def __init__(self,board,endpoint):
         excluded=endpoint.get('note') if endpoint['kind']=='note' else None
-        super().__init__(board.window,[name for name in board.cards if name!=excluded])
+        super().__init__(board.window,[name for name in board.cards if name!=excluded],remember_scope=False)
         self.setWindowTitle('Liên kết đến ghi chú nào?')
         self.only_open.hide();self.open_button.setText('Liên kết')
         caption=QLabel('Từ: '+describe(board.junctions.data(),endpoint)+' · Chọn ghi chú trên bảng hiện tại')

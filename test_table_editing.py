@@ -9,6 +9,23 @@ from reading_view import table_column_weights
 class TableEditingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+    def test_multiline_cells_keep_all_columns_and_rows_after_saving(self):
+        editor=LiveEditor('| A<br>B | C<br />D |\n|---|---|\n| E<br>F | G |')
+        try:
+            for _ in range(2):
+                table=editor.tables()[0]
+                values=[]
+                for row in range(2):
+                    for column in range(2):
+                        cell=table.cellAt(row,column)
+                        cursor=cell.firstCursorPosition()
+                        cursor.setPosition(cell.lastCursorPosition().position(),QTextCursor.MoveMode.KeepAnchor)
+                        values.append(cursor.selectedText().replace('\u2028','\n'))
+                self.assertEqual(values,['A\nB','C\nD','E\nF','G'])
+                editor._dirty=True
+                editor.setPlainText(editor.toPlainText())
+        finally:
+            editor.close()
     def editor(self,text=''):
         e=LiveEditor(text);e.resize(650,360);e.show();self.app.processEvents();self.addCleanup(e.close);return e
     def test_hover_zero_width_columns_never_divides_by_zero(self):

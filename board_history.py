@@ -82,7 +82,7 @@ class BoardHistory:
         board=self.board;window=board.window;data=window.boards.get(window.active_board)
         board.regions.clear();board.cancel_connection();board.cancel_edge_click();board.show_palette(None)
         board.quick_preview.hide();board.guides=[];board._snap_card=None;board._snap_cache=None;board.hovered_card=None
-        wanted=set(data['positions'])&set(window.names)
+        wanted=set(data['positions'])&set(window.board_item_paths())
         scene=board.scene();blocked=scene.blockSignals(True);board.batch_moving=True
         try:
             scene.clearSelection()

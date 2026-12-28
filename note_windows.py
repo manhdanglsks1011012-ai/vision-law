@@ -1,14 +1,14 @@
 """Internal document windows with movable tabs and content-only split panes."""
 from pathlib import Path
 from sheet_motion import SheetMotion,smooth_sheet
-from PyQt6.QtCore import Qt,QMimeData,QPoint,QEvent
-from PyQt6.QtGui import QDrag,QColor,QCursor
+from PyQt6.QtCore import Qt,QMimeData,QPoint,QEvent,QTimer,QRect
+from PyQt6.QtGui import QDrag,QColor,QMouseEvent,QRegion
 from PyQt6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QPushButton,QTabWidget,QTabBar,
  QSplitter,QMdiArea,QMdiSubWindow,QMenu,QApplication,QLabel,QSizeGrip)
 
 class NoteTabBar(QTabBar):
     def __init__(self,tabs,manager):
-        super().__init__(tabs);self.tabs=tabs;self.manager=manager;self.start=None;self.window_anchor=None
+        super().__init__(tabs);self.tabs=tabs;self.manager=manager;self.start=None;self.window_anchor=None;self.drag_document=None
         self.plus=QPushButton('＋',self);self.plus.setFixedSize(25,26);self.plus.setStyleSheet('padding:0;border:none;font-size:19px;');self.plus.setToolTip('Mở thêm ghi chú');self.plus.clicked.connect(lambda:self.tabs.group.open_note())
         self.setMovable(True);self.setExpanding(False);self.setAcceptDrops(True)
         self.setElideMode(Qt.TextElideMode.ElideRight)
@@ -26,38 +26,54 @@ class NoteTabBar(QTabBar):
         value=super().sizeHint();value.setWidth(value.width()+31);return value
     def mousePressEvent(self,event):
         self.start=event.position().toPoint()
-        self.window_anchor=event.globalPosition().toPoint()-self.tabs.group.sub.pos() if self.tabAt(self.start)<0 else None
+        index = self.tabAt(self.start)
+        self.drag_document = self.tabs.widget(index) if index>=0 and event.button()==Qt.MouseButton.LeftButton else None
+        self.window_anchor=event.globalPosition().toPoint()-self.tabs.group.sub.pos() if index<0 else None
         super().mousePressEvent(event)
     def mouseMoveEvent(self,event):
         pos=event.position().toPoint()
         if self.window_anchor is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.tabs.group.sub.move(event.globalPosition().toPoint()-self.window_anchor);return
-        if self.start is not None and event.buttons() & Qt.MouseButton.LeftButton and (pos-self.start).manhattanLength()>QApplication.startDragDistance() and not self.rect().adjusted(-10,-15,10,15).contains(pos):
-            index=self.tabAt(self.start)
+        if self.drag_document is not None and self.start is not None and event.buttons() & Qt.MouseButton.LeftButton and (pos-self.start).manhattanLength()>QApplication.startDragDistance() and not self.rect().adjusted(-10,-8,10,8).contains(pos):
+            document = self.drag_document
+            index = self.tabs.indexOf(document)
             if index>=0:
-                document=self.tabs.widget(index);mime=QMimeData();mime.setData('application/x-vision-note',document.name.encode())
-                drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(document.grab().scaledToWidth(220))
-                self.start=None
-                result=drag.exec(Qt.DropAction.MoveAction)
-                point=self.manager.area.mapFromGlobal(QCursor.pos())
-                if result==Qt.DropAction.IgnoreAction and not (QApplication.mouseButtons() & Qt.MouseButton.LeftButton) and self.manager.area.rect().contains(point):
-                    self.manager.detach(document)
+                image = self.grab(self.tabRect(index))
+                # Finish Qt's local tab reorder before entering the cross-window drag.
+                release = QMouseEvent(QEvent.Type.MouseButtonRelease,event.position(),event.globalPosition(),
+                                      Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton,event.modifiers())
+                self.mouseReleaseEvent(release)
+                mime=QMimeData();mime.setData('application/x-vision-note',document.name.encode())
+                drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(image)
+                drag.exec(Qt.DropAction.MoveAction)
                 return
         super().mouseMoveEvent(event)
-    def mouseReleaseEvent(self,event):self.start=None;self.window_anchor=None;super().mouseReleaseEvent(event)
+    def mouseReleaseEvent(self,event):self.start=None;self.window_anchor=None;self.drag_document=None;super().mouseReleaseEvent(event)
     def dragEnterEvent(self,event):
-        if event.mimeData().hasFormat('application/x-vision-note'):event.acceptProposedAction()
-    def dragMoveEvent(self,event):event.acceptProposedAction()
+        if self.manager.dragged_note(event):event.acceptProposedAction()
+    def dragMoveEvent(self,event):
+        if self.manager.dragged_note(event):event.acceptProposedAction()
     def dropEvent(self,event):
-        name=bytes(event.mimeData().data('application/x-vision-note')).decode()
-        if name in self.manager.window.documents:
-            self.manager.move_document(self.manager.window.documents[name],self.tabs)
+        document = self.manager.dragged_note(event)
+        if document:
+            position = event.position().toPoint()
+            index = self.tabAt(position)
+            if index>=0 and position.x()>self.tabRect(index).center().x():index+=1
+            self.manager.drop_document(document,self.tabs,index)
             event.acceptProposedAction()
     def menu(self,pos):
         index=self.tabAt(pos)
         if index<0:return
         document=self.tabs.widget(index);menu=QMenu(self)
         menu.addAction('Tách thành cửa sổ mới',lambda:self.manager.detach(document))
+        others = [group for group in self.manager.groups if group is not self.tabs.group]
+        if others:
+            move = menu.addMenu('Chuyển tab sang cửa sổ')
+            merge = menu.addMenu('Gộp cửa sổ vào')
+            for group in others:
+                label = group.sub.windowTitle()
+                move.addAction(label,lambda checked=False,g=group:self.manager.drop_document(document,g.active_tabs or g.left))
+                merge.addAction(label,lambda checked=False,g=group:self.manager.merge_groups(self.tabs.group,g))
         menu.addAction('Chuyển sang nửa còn lại',lambda:self.tabs.group.move_to_other(document))
         menu.addAction('Đóng ghi chú',document.close)
         menu.exec(self.mapToGlobal(pos))
@@ -164,28 +180,155 @@ class NoteGroup(QWidget):
 class NoteSubWindow(QMdiSubWindow):
     def __init__(self,manager):
         super().__init__();self.manager=manager
+        self.floating_geometry = QRect()
         self.setWindowFlags(Qt.WindowType.SubWindow | Qt.WindowType.FramelessWindowHint)
         self.setObjectName('noteSubWindow')
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if not self.isMaximized() and not self.isMinimized():
+            self.floating_geometry = self.geometry()
     def moveEvent(self,event):
         super().moveEvent(event)
+        viewport = self.parentWidget()
+        if viewport is not None and self.isVisible() and event.oldPos()!=event.pos():
+            # Repaint both locations instead of leaving the copied backing-store
+            # pixels in place. Include the border at fractional display scales.
+            current = self.rect().translated(event.pos()).adjusted(-1,-1,1,1)
+            previous = current.translated(event.oldPos()-event.pos())
+            viewport.update(QRegion(previous).united(QRegion(current)))
         if self.isMaximized() or self.isMinimized():return
         area=self.manager.area
         x=max(0,min(self.x(),max(0,area.width()-self.width())))
         y=max(0,min(self.y(),max(0,area.height()-self.height())))
         if x!=self.x() or y!=self.y():self.move(x,y)
+        self.floating_geometry = self.geometry()
     def closeEvent(self,event):
         for document in list(self.widget().documents()):
             if not document.close():event.ignore();return
         event.accept()
 
+class NoteArea(QMdiArea):
+    def __init__(self,manager):
+        super().__init__(manager.window)
+        self.manager=manager
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+
+    def dragEnterEvent(self,event):
+        if self.manager.dragged_note(event):event.acceptProposedAction()
+
+    def dragMoveEvent(self,event):
+        if self.manager.dragged_note(event) and self.viewport().childAt(event.position().toPoint()) is None:
+            event.acceptProposedAction()
+        else:event.ignore()
+
+    def dropEvent(self,event):
+        document = self.manager.dragged_note(event)
+        point = event.position().toPoint()
+        if document and self.viewport().childAt(point) is None:
+            self.manager.detach(document,point)
+            event.acceptProposedAction()
+
+
 class DocumentDesk:
     def __init__(self,window):
         self.window=window;self.groups=[];self.mru=[None];self.current=None
         self._motion_depth=0;self.motion=SheetMotion(window)
-        self.area=QMdiArea(window);self.area.setBackground(QColor('#19181e'))
+        self.area=NoteArea(self);self.area.setBackground(QColor('#19181e'))
         self.area.setStyleSheet('QMdiArea { border: 1px solid #39333f; }')
         self.area.subWindowActivated.connect(self.activated)
         self.area.hide()
+
+    def session_state(self):
+        groups = []
+        for group in self.groups:
+            panes = []
+            for tabs in (group.left,group.right):
+                notes = []
+                for index in range(tabs.count()):
+                    doc = tabs.widget(index)
+                    field = doc.preview if doc.source_toggle.isChecked() else doc.input
+                    cursor = field.textCursor()
+                    scroll = (field.horizontalScrollBar().value(),field.verticalScrollBar().value())
+                    if not field.isVisible() and hasattr(doc,'note_focus'):
+                        scroll = doc.note_focus.scrolls.get(field,scroll)
+                    notes.append({'name':doc.name,'reading':doc.source_toggle.isChecked(),
+                                  'cursor':[cursor.position(),cursor.anchor()],'scroll':list(scroll)})
+                panes.append({'notes':notes,'current':tabs.currentIndex()})
+            sub = group.sub
+            rect = sub.floating_geometry if sub.isMaximized() or sub.isMinimized() else sub.geometry()
+            groups.append({'panes':panes,'right_active':group.active_tabs is group.right,
+                           'rect':list(rect.getRect()),'split_sizes':group.splitter.sizes(),
+                           'maximized':sub.isMaximized(),'minimized':sub.isMinimized()})
+        return {'groups':groups,'active':self.groups.index(self.current) if self.current in self.groups else -1,
+                'visible':self.area.isVisible()}
+
+    def restore_session(self,state):
+        if not state.get('groups') or not self.window.active_board or self.groups:return
+        available = set(self.window.names)
+        restored = {}
+        editor_states = []
+        self._motion_depth += 1
+        try:
+            self.resize()
+            self.area.show()
+            for index, config in enumerate(state.get('groups',[])):
+                panes = config['panes']
+                if not any(note['name'] in available for pane in panes for note in pane['notes']):continue
+                group = self.new_group()
+                restored[index] = group
+                current_tabs = []
+                for pane, tabs in zip(panes,(group.left,group.right)):
+                    current = None
+                    for number, note in enumerate(pane['notes']):
+                        name = note['name']
+                        if name not in available:continue
+                        available.remove(name)
+                        self.current = group
+                        self.window.edit(name)
+                        doc = self.window.documents.get(name)
+                        if doc is None:continue
+                        if tabs is group.right:self.move_document(doc,tabs,cleanup=False)
+                        if number == pane['current']:current = doc
+                        doc.source_toggle.setChecked(note['reading'])
+                        editor_states.append((doc,note))
+                    if current is not None:current_tabs.append((tabs,current))
+                for tabs,current in current_tabs:tabs.setCurrentWidget(current)
+                group.split_mode = bool(group.right.count())
+                group.right.setVisible(group.split_mode)
+                group.refresh_mode()
+                group.active_tabs = group.right if group.split_mode and config['right_active'] else group.left
+                x,y,width,height = config['rect']
+                if width>0 and height>0:group.sub.setGeometry(x,y,width,height)
+                if config['maximized']:group.sub.showMaximized()
+                elif config['minimized']:group.sub.showMinimized()
+                if group.split_mode and config.get('split_sizes'):
+                    group.splitter.setSizes(config['split_sizes'])
+            active = restored.get(state.get('active'))
+            if state.get('visible') and restored:
+                if active is None:active = next(iter(restored.values()))
+                self.area.setActiveSubWindow(active.sub)
+                self.activated(active.sub)
+            else:self.board()
+        finally:
+            self._motion_depth -= 1
+        if editor_states:QTimer.singleShot(0,lambda:self.restore_editor_states(editor_states))
+
+    def restore_editor_states(self,states):
+        for doc,state in states:
+            if self.window.documents.get(doc.name) is not doc:continue
+            field = doc.preview if state['reading'] else doc.input
+            position,anchor = state['cursor']
+            limit = field.document().characterCount()-1
+            cursor = field.textCursor()
+            cursor.setPosition(max(0,min(anchor,limit)))
+            cursor.setPosition(max(0,min(position,limit)),cursor.MoveMode.KeepAnchor)
+            field.setTextCursor(cursor)
+            focus = doc.note_focus
+            focus.last = field
+            focus.cursors[field] = (cursor.position(),cursor.anchor())
+            focus.scrolls[field] = tuple(state['scroll'])
+            if field.isVisible():focus.apply_scrolls()
     def resize(self):
         self.area.setGeometry(self.window.centralWidget().geometry())
         # Clamp floating windows when the desk shrinks.
@@ -237,13 +380,41 @@ class DocumentDesk:
     def board(self):
         self.area.hide();self.current=None;self.window.current_document=None
         self.touch(None);self.window.board.setFocus();self.window.board.power_flow.sync()
-    def detach(self,document):
+    def dragged_note(self,event):
+        mime = event.mimeData()
+        if not mime.hasFormat('application/x-vision-note'):return None
+        name = bytes(mime.data('application/x-vision-note')).decode(errors='replace')
+        return self.window.documents.get(name)
+
+    def detach(self,document,position=None):
         group=self.new_group();self.move_document(document,group.left);self.open(document)
-    def move_document(self,document,target,cleanup=True):
+        if position is not None:group.sub.move(position-QPoint(24,12))
+
+    def drop_document(self,document,target,index=-1):
+        self.move_document(document,target,index=index)
+        group = target.group
+        group.active_tabs = target
+        target.setCurrentWidget(document)
+        self.area.setActiveSubWindow(group.sub)
+        group.sub.raise_()
+        self.activated(group.sub)
+
+    def merge_groups(self,source,destination):
+        if source is destination:return
+        target = destination.active_tabs or destination.left
+        selected = source.active_tabs.currentWidget() if source.active_tabs else None
+        for document in source.documents():self.move_document(document,target)
+        if selected:self.drop_document(selected,target)
+
+    def move_document(self,document,target,cleanup=True,index=-1):
         group,source=self.locate(document)
-        if source is target:return
+        if source is target:
+            if index>=0:
+                old = source.indexOf(document)
+                source.tabBar().moveTab(old,index-1 if old<index else index)
+            return
         if source:source.removeTab(source.indexOf(document))
-        target.addTab(document,Path(document.name).stem);target.setCurrentWidget(document)
+        target.insertTab(index,document,Path(document.name).stem);target.setCurrentWidget(document)
         document.show();document.set_content_only(target.group.split_mode)
         document.focus_content()
         if group:

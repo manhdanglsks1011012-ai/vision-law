@@ -12,6 +12,35 @@ from theme import STYLE
 class NoteOpenPickerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QApplication.instance() or QApplication([])
+
+    def test_folder_filters_survive_reopening_and_are_independent_of_board_search(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            folder = vault.create_folder('Project')
+            name = vault.create('A',folder)
+            window = Window(root)
+            picker = NoteOpenPicker(window)
+            picker.folder.setCurrentIndex(picker.folder.findData(folder))
+            picker.recursive.setChecked(False)
+            picker.only_open.setChecked(True)
+            picker.reject()
+            window.close()
+
+            reopened = Window(root)
+            try:
+                board = NoteOpenPicker(reopened,[name],board_search=True)
+                self.assertIsNone(board.folder.currentData())
+                self.assertTrue(board.recursive.isChecked())
+                self.assertFalse(board.only_open.isChecked())
+                board.folder.setCurrentIndex(board.folder.findData(folder))
+                board.recursive.setChecked(True)
+                picker = NoteOpenPicker(reopened)
+                self.assertEqual(picker.folder.currentData(),folder)
+                self.assertFalse(picker.recursive.isChecked())
+                self.assertTrue(picker.only_open.isChecked())
+            finally:
+                reopened.close()
+
     def test_filter_long_paths_and_enter(self):
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);folder='Chương I — '+('Luật Thi hành án dân sự '*6).strip();v.create_folder(folder);v.create_folder('Con',folder)

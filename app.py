@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
-from PyQt6.QtCore import Qt, QTimer, QPointF, QPoint, QSize, QRectF, QRect
-from PyQt6.QtGui import QColor, QPainter, QPen, QBrush, QPainterPath, QFont, QIcon, QAction, QKeySequence, QShortcut
+from PyQt6.QtCore import Qt, QTimer, QPointF, QPoint, QSize, QRectF, QRect, QByteArray
+from PyQt6.QtGui import QColor, QPainter, QPen, QBrush, QPainterPath, QFont, QFontMetricsF, QIcon, QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QGraphicsScene, QGraphicsView,
     QGraphicsRectItem, QGraphicsTextItem, QDialog, QVBoxLayout, QHBoxLayout,
     QPlainTextEdit, QTextBrowser, QPushButton, QLabel, QFileDialog, QMessageBox,
@@ -11,7 +11,7 @@ from portable_refs import split_references,strip_references
 from storage import Vault
 from boards import Boards
 from relation_types import ensure_categories,relation_label
-from card_visuals import COLORS, META, details, with_details, style_for, Pipe, orthogonal_path, TIER_NAMES, TIER_MODULES
+from card_visuals import COLORS, META, details, with_details, style_for, Pipe, orthogonal_path, TIER_NAMES, TIER_MODULES, card_width, card_height
 from theme import apply_theme
 from explorer_state import stable_explorer
 from icons import icon
@@ -20,7 +20,12 @@ from preferences import Preferences, SettingsDialog, DEFAULT_KEYS
 
 class Card(QGraphicsRectItem):
     def __init__(self, board, name, position):
-        super().__init__(0, 0, 260, 104)
+        self.is_board = Path(name).suffix.lower()=='.vlaw'
+        super().__init__(0, 0, card_width(name), card_height(name))
+        if self.is_board:
+            side=self.rect().width()
+            self.PORTS = {'left':QPointF(0,side/2),'right':QPointF(side,side/2),
+                          'top':QPointF(side/2,0),'bottom':QPointF(side/2,side)}
         self.board, self.name = board, name
         self.setFlags(self.GraphicsItemFlag.ItemIsMovable | self.GraphicsItemFlag.ItemIsSelectable | self.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setFlag(self.GraphicsItemFlag.ItemIsMovable,not board.view_only and not board.window.vault.is_locked(name))
@@ -35,7 +40,13 @@ class Card(QGraphicsRectItem):
     PORTS = {'left':QPointF(0,52),'right':QPointF(260,52),'top':QPointF(130,0),'bottom':QPointF(130,104)}
 
     def reload_text(self,initial=False):
-        window=self.board.window;cache=getattr(window,'_note_details',{});stamps=getattr(window,'_note_detail_stamps',{})
+        window=self.board.window
+        if self.is_board:
+            self.title,self.summary=Path(self.name).stem,'Nhấp đúp để mở bảng'
+            self.setToolTip(self.title+' · '+self.summary)
+            self.update()
+            return
+        cache=getattr(window,'_note_details',{});stamps=getattr(window,'_note_detail_stamps',{})
         stat=(window.vault.root/self.name).stat();stamp=(stat.st_mtime_ns,stat.st_ctime_ns,stat.st_size)
         if initial and self.name in cache and stamps.get(self.name)==stamp:self.title,self.summary=cache[self.name]
         else:
@@ -106,14 +117,16 @@ class Card(QGraphicsRectItem):
             painter.setBrush(QColor('#34313e') if self._hovered else QColor('#292832'))
             painter.drawRect(self.rect())
             from card_text import draw_compact_text
-            draw_compact_text(painter, self.title, self.summary, scale)
+            draw_compact_text(painter,self.title,self.summary,scale,
+                              width=self.rect().width(),height=self.rect().height())
             painter.restore()
             return
         path = getattr(self, '_outline', None)
         if path is None:
             path = QPainterPath()
-            path.moveTo(10,0);path.lineTo(248,0);path.lineTo(260,12);path.lineTo(260,94)
-            path.lineTo(250,104);path.lineTo(0,104);path.lineTo(0,10);path.closeSubpath()
+            width,height=self.rect().width(),self.rect().height()
+            path.moveTo(10,0);path.lineTo(width-12,0);path.lineTo(width,12);path.lineTo(width,height-10)
+            path.lineTo(width-10,height);path.lineTo(0,height);path.lineTo(0,10);path.closeSubpath()
             self._outline = path
         if selected:
             painter.setPen(QPen(color.darker(210),8));painter.drawPath(path)
@@ -126,13 +139,32 @@ class Card(QGraphicsRectItem):
         from card_text import text_mode,draw_compact_text
         # The view zoom, rather than the cache painter's transform, is authoritative.
         scale=max(.01,abs(self.board.transform().m11()))
-        if text_mode(scale)=='full':
+        if self.is_board and text_mode(scale)=='full':
+            width=self.rect().width()
+            painter.setPen(QPen(color.darker(160),1))
+            painter.drawLine(QPointF(16,33),QPointF(width-16,33))
+            painter.setFont(QFont('Sans Serif',8,QFont.Weight.Bold))
+            painter.setPen(color)
+            painter.drawText(16,23,'T'+str(style['tier']))
+            caption=TIER_MODULES[style['tier']-1]
+            font=painter.font()
+            available=width-44-16
+            advance=QFontMetricsF(font,painter.device()).horizontalAdvance(caption)
+            if advance>available:
+                font.setPointSizeF(font.pointSizeF()*available/advance)
+                painter.setFont(font)
+            metrics=QFontMetricsF(painter.font(),painter.device())
+            painter.drawText(44,23,metrics.elidedText(caption,Qt.TextElideMode.ElideRight,available))
+            painter.setPen(QColor('#f0edf5'))
+            painter.setFont(QFont('Sans Serif',10,QFont.Weight.DemiBold))
+            painter.drawText(self.rect().adjusted(17,41,-17,-22),
+                             int(Qt.AlignmentFlag.AlignCenter)|int(Qt.TextFlag.TextWrapAnywhere),self.title)
+        elif text_mode(scale)=='full':
             painter.setPen(QPen(color.darker(160),1))
             painter.drawLine(QPointF(16,33),QPointF(244,33))
             painter.setPen(color)
             painter.setFont(QFont('Sans Serif',8,QFont.Weight.Bold))
             painter.drawText(16,23,'T'+str(style['tier']))
-            painter.setPen(QColor('#88838e'))
             painter.drawText(54,23,TIER_MODULES[style['tier']-1])
             painter.setFont(QFont('Sans Serif',10,QFont.Weight.DemiBold))
             painter.setPen(QColor('#f0edf5'))
@@ -142,9 +174,12 @@ class Card(QGraphicsRectItem):
             painter.setPen(QColor('#b8b2c0'))
             summary=self.elided_card_text(self.summary or 'Nhấp đúp để viết mô tả ngắn…', painter.font())
             painter.drawText(16,80,summary)
-        else:draw_compact_text(painter,self.title,self.summary,scale)
+        else:draw_compact_text(painter,self.title,self.summary,scale,
+                               width=self.rect().width(),height=self.rect().height())
         painter.setPen(QPen(color.darker(180),1))
-        for x in range(30,235,13): painter.drawLine(QPointF(x,99),QPointF(x+6,99))
+        contact_y=self.rect().height()-5
+        for x in range(30,int(self.rect().width())-25,13):
+            painter.drawLine(QPointF(x,contact_y),QPointF(x+6,contact_y))
         for key,point in self.PORTS.items():
             radius=12 if self.hover_port==key else 9
             painter.setBrush(QColor('#1e1e24'));painter.setPen(QPen(color,1.5))
@@ -205,7 +240,8 @@ class Card(QGraphicsRectItem):
                     break
             if target and self.board.window.vault.is_locked(target):target=None
             source_port=self.board.source_port
-            target_port=min(self.PORTS,key=lambda key:(self.board.cards[target].mapToScene(self.PORTS[key])-event.scenePos()).manhattanLength()) if target else None
+            destination=self.board.cards[target] if target else None
+            target_port=min(destination.PORTS,key=lambda key:(destination.mapToScene(destination.PORTS[key])-event.scenePos()).manhattanLength()) if destination else None
             self.board.cancel_connection()
             if target:
                 self.board.window.add_connection(source,target,source_port,target_port)
@@ -225,7 +261,7 @@ class Card(QGraphicsRectItem):
                     item.setSelected(False)
         if event.button()==Qt.MouseButton.LeftButton and moved>3:
             self.board.history.tim.stop();self.board.window.save_layout();self.board.history.commit();self.board.window.statusBar().showMessage('Đã di chuyển ghi chú · Ctrl+Z để hoàn tác',2500)
-        if (event.button()==Qt.MouseButton.LeftButton
+        if (not self.is_board and event.button()==Qt.MouseButton.LeftButton
                 and not getattr(self,'_ctrl_selection',False)
                 and not getattr(self,'_preview_dragged',False)
                 and moved<=3
@@ -236,7 +272,11 @@ class Card(QGraphicsRectItem):
     def mouseDoubleClickEvent(self, event):
         self._preview_dragged=True
         self.board.quick_preview.hide()
-        self.board.window.edit(self.name)
+        if self.is_board:
+            if event.button()==Qt.MouseButton.LeftButton:
+                window,name=self.board.window,self.name
+                QTimer.singleShot(0,lambda:window.edit(name))
+        else:self.board.window.edit(self.name)
         event.accept()
 
     def itemChange(self, change, value):
@@ -398,13 +438,17 @@ class Board(QGraphicsView):
     def view_only(self):
         return bool(self.window.boards and self.window.active_board and (self.window.board_file_locked() or self.window.boards.get(self.window.active_board).get('view_only',False)))
 
-    def dragged_note(self,event):
+    def dragged_card(self,event):
         if self.view_only or not self.window.active_board:return None
         from explorer_drag import MIME
         if event.source() is not self.window.list or not event.mimeData().hasFormat(MIME):return None
         try:name=bytes(event.mimeData().data(MIME)).decode('utf-8')
         except UnicodeDecodeError:return None
-        return name if name in self.window.names and name.endswith('.md') and not self.window.vault.is_locked(name) else None
+        if Path(name).suffix.lower()=='.vlaw':
+            target=self.window.boards.identity_for_path(name)
+            if not target or target==self.window.active_board:return None
+        elif name not in self.window.names:return None
+        return name if not self.window.vault.is_locked(name) else None
 
     def clear_drop_preview(self):
         from PyQt6 import sip
@@ -412,13 +456,14 @@ class Board(QGraphicsView):
         self.drop_preview=None
 
     def dragEnterEvent(self,event):
-        if self.dragged_note(event):event.setDropAction(Qt.DropAction.CopyAction);event.accept()
+        if self.dragged_card(event):event.setDropAction(Qt.DropAction.CopyAction);event.accept()
         else:event.ignore()
 
     def dragMoveEvent(self,event):
-        if not self.dragged_note(event):event.ignore();self.clear_drop_preview();return
+        name=self.dragged_card(event)
+        if not name:event.ignore();self.clear_drop_preview();return
         if self.drop_preview is None:
-            self.drop_preview=QGraphicsRectItem(0,0,260,104)
+            self.drop_preview=QGraphicsRectItem(0,0,card_width(name),card_height(name))
             pen=QPen(QColor('#b596ff'),2,Qt.PenStyle.DashLine);pen.setCosmetic(True)
             self.drop_preview.setPen(pen);self.drop_preview.setBrush(QColor(168,139,250,35));self.drop_preview.setZValue(10);self.scene().addItem(self.drop_preview)
         self.drop_preview.setPos(self.mapToScene(event.position().toPoint()))
@@ -428,12 +473,12 @@ class Board(QGraphicsView):
         self.clear_drop_preview();event.accept()
 
     def dropEvent(self,event):
-        name=self.dragged_note(event);self.clear_drop_preview()
+        name=self.dragged_card(event);self.clear_drop_preview()
         if not name:event.ignore();return
         if name in self.cards:
             from board_find import reveal_card
             reveal_card(self.window,name)
-            self.window.statusBar().showMessage('“'+self.cards[name].title+'” đã có trên bảng · Đã chuyển đến vị trí ghi chú',6000)
+            self.window.statusBar().showMessage('“'+self.cards[name].title+'” đã có trên bảng · Đã chuyển đến vị trí thẻ',6000)
             event.setDropAction(Qt.DropAction.CopyAction);event.accept();return
         position=self.mapToScene(event.position().toPoint());self.history.commit()
         self.window.add_to_board([name]);self.cards[name].setPos(position)
@@ -531,7 +576,7 @@ class Board(QGraphicsView):
             if not isinstance(card,Card):continue
             name=card.name
             if self.window.vault.is_locked(name):continue
-            for port,point in Card.PORTS.items():
+            for port,point in card.PORTS.items():
                 pixel=self.mapFromScene(card.mapToScene(point))
                 delta=pixel-position
                 value=(delta.x()**2+delta.y()**2)**0.5
@@ -578,13 +623,13 @@ class Board(QGraphicsView):
         data=self.window.boards.get(self.window.active_board)
         forward=self.cards[pair[1]].x()>=self.cards[pair[0]].x()
         ports=data.get('ports',{}).get('\n'.join(pair),{})
-        start=self.cards[pair[0]].mapToScene(Card.PORTS[ports.get('source','right' if forward else 'left')])
-        end=self.cards[pair[1]].mapToScene(Card.PORTS[ports.get('target','left' if forward else 'right')])
+        start=self.cards[pair[0]].mapToScene(self.cards[pair[0]].PORTS[ports.get('source','right' if forward else 'left')])
+        end=self.cards[pair[1]].mapToScene(self.cards[pair[1]].PORTS[ports.get('target','left' if forward else 'right')])
         cursor=self.mapToScene(position)
         source_side=ports.get('source','right' if forward else 'left');target_side=ports.get('target','left' if forward else 'right')
         hit=self.port_at(position)
         if hit and hit[0]==pair[0 if endpoint=='source' else 1]:
-            cursor=self.cards[hit[0]].mapToScene(Card.PORTS[hit[1]])
+            cursor=self.cards[hit[0]].mapToScene(self.cards[hit[0]].PORTS[hit[1]])
             if endpoint=='source':source_side=hit[1]
             else:target_side=hit[1]
         from branch_routing import note_path
@@ -764,7 +809,7 @@ class Board(QGraphicsView):
         if self.connecting:
             card=self.cards.get(self.connecting)
             if card:
-                self.draw_connection_preview(card.mapToScene(Card.PORTS[self.source_port]),self.mapToScene(event.position().toPoint()))
+                self.draw_connection_preview(card.mapToScene(card.PORTS[self.source_port]),self.mapToScene(event.position().toPoint()))
             event.accept();return
         super().mouseMoveEvent(event)
         # Do not dim/repaint the whole graph for pipes passing under a held
@@ -938,7 +983,7 @@ class Board(QGraphicsView):
                 path=branch_path(self,a,end,note_endpoint(self.connecting,self.source_port),junction) if end is not None else self.pipe_path(a,b,self.source_port)
             else:
                 from branch_routing import note_path
-                end=self.cards[hit[0]].mapToScene(Card.PORTS[hit[1]]) if hit else b
+                end=self.cards[hit[0]].mapToScene(self.cards[hit[0]].PORTS[hit[1]]) if hit else b
                 path=note_path(self,a,end,self.connecting,hit[0],self.source_port,hit[1]) if hit and self.connecting else self.pipe_path(a,b,self.source_port,hit[1] if hit else None)
         self.connection_preview = self.scene().addPath(path,QPen(QColor('#c5a7ff'),2,Qt.PenStyle.DashLine))
         self.connection_preview.setZValue(-0.5)
@@ -997,8 +1042,8 @@ class Board(QGraphicsView):
             while item and not isinstance(item,Card):item=item.parentItem()
             menu=QMenu(self)
             if isinstance(item,Card):
-                menu.addAction('Mở ghi chú',lambda:self.window.edit(item.name))
-                menu.addAction('Xem nhanh',lambda:self.quick_preview.show_note(item.name))
+                menu.addAction('Mở bảng' if item.is_board else 'Mở ghi chú',lambda:self.window.edit(item.name))
+                if not item.is_board:menu.addAction('Xem nhanh',lambda:self.quick_preview.show_note(item.name))
                 menu.addAction('Đổi cấp ghi chú',lambda:(self.scene().clearSelection(),item.setSelected(True),self.show_palette(item.name)))
             menu.addSeparator();menu.addAction('Tắt chế độ xem',lambda:self.window.set_board_view_only(False));menu.exec(event.globalPos());return
         item = self.itemAt(event.pos());item=getattr(item,'owner',item)
@@ -1020,7 +1065,11 @@ class Board(QGraphicsView):
             menu.addAction('Xóa đường nối khỏi bảng',lambda: self.window.remove_connection(pair))
         else:
             while item and not isinstance(item,Card): item=item.parentItem()
-            if isinstance(item,Card):
+            if isinstance(item,Card) and item.is_board:
+                menu.addAction('Mở bảng',lambda:self.window.edit(item.name))
+                menu.addAction('Đổi cấp thẻ bảng',lambda:self.show_palette(item.name))
+                menu.addAction('Bỏ thẻ bảng',lambda:self.window.remove_from_board(item.name))
+            elif isinstance(item,Card):
                 menu.addAction('Chọn liên kết đưa lên bảng…',lambda:self.window.import_note_relations(item.name))
                 menu.addAction('Bỏ ghi chú khỏi bảng (giữ tệp)',lambda: self.window.remove_from_board(item.name))
                 menu.addSeparator()
@@ -1167,6 +1216,7 @@ class Board(QGraphicsView):
             from PyQt6.QtWidgets import QToolTip
             item=self.itemAt(event.pos());item=getattr(item,'owner',item)
             if isinstance(item,Pipe):
+                if self.quick_preview.isVisible():return True
                 from html import escape
                 if not (item.note and item.note_rect().contains(self.mapToScene(event.pos()))):
                     QToolTip.hideText()
@@ -1217,8 +1267,8 @@ class Board(QGraphicsView):
             forward = right.x() >= left.x()
             edge_key=source+'\n'+target
             ports=self.window.boards.get(self.window.active_board).get('ports',{}).get(edge_key,{})
-            a = left.mapToScene(Card.PORTS[ports.get('source','right' if forward else 'left')])
-            b = right.mapToScene(Card.PORTS[ports.get('target','left' if forward else 'right')])
+            a = left.mapToScene(left.PORTS[ports.get('source','right' if forward else 'left')])
+            b = right.mapToScene(right.PORTS[ports.get('target','left' if forward else 'right')])
             source_side=ports.get('source','right' if forward else 'left')
             target_side=ports.get('target','left' if forward else 'right')
             if source_side==target_side:self._loop_pairs.add((source,target))
@@ -1412,7 +1462,8 @@ class Editor(QDialog):
             QMessageBox.information(self,'Liên kết','Không mở được liên kết. Hãy kiểm tra địa chỉ và trình duyệt mặc định của máy.')
 
     def finish_title(self):
-        if self.title_field.text().strip()==Path(self.name).stem or getattr(self.window,'_relocating',False):return
+        if getattr(self.window,'_relocating',False):return
+        if self.title_field.text().strip()==self.card_title==Path(self.name).stem:return
         self._finishing_title=True
         try:self.save(automatic=True)
         finally:self._finishing_title=False
@@ -1421,6 +1472,7 @@ class Editor(QDialog):
         if getattr(self,'_save_in_progress',False) or getattr(self.window,'_relocating',False):return False
         self._save_in_progress=True;self.autosave_timer.stop()
         try:
+            if not automatic:self.input.inline_comments.commit_draft()
             title=self.title_field.text().strip()
             if title!=Path(self.name).stem:
                 if automatic and self.title_field.hasFocus() and not getattr(self,'_finishing_title',False):
@@ -1431,7 +1483,7 @@ class Editor(QDialog):
                 if len((title+'.md').encode('utf-8'))>255:raise ValueError('Tên ghi chú quá dài')
                 from note_rename import relocate
                 return relocate(self.window,self.name,str(Path(self.name).with_name(title+'.md')),self)
-            return self._save_content()
+            return self._save_content(title_override=Path(self.name).stem)
         except Exception as error:
             self.message.setText('Đổi tên chưa hoàn tất — nội dung đang soạn được giữ lại')
             if automatic:
@@ -1444,7 +1496,7 @@ class Editor(QDialog):
 
     def _save_body_with_current_name(self):
         # A draft filename must never prevent saving the body or leak into metadata.
-        return self._save_content(show_errors=False,title_override=self.card_title)
+        return self._save_content(show_errors=False)
 
     def _save_content(self,show_errors=True,title_override=None):
         self.autosave_timer.stop()
@@ -1454,7 +1506,7 @@ class Editor(QDialog):
             current,current_revision=self.window.vault.read(self.name)
             current_core,current_references=split_references(current)
             if current_revision!=self.revision and current_core==self.original_core:self.revision=current_revision
-            title=self.title_field.text() if title_override is None else title_override
+            title=self.card_title if title_override is None else title_override
             prefix=getattr(self,'body_heading_prefix','')
             if prefix and title!=self.card_title:
                 prefix='# '+title+'\n\n'
@@ -1483,6 +1535,7 @@ class Editor(QDialog):
             return False
 
     def closeEvent(self, event):
+        self.input.inline_comments.commit_draft()
         self.autosave_timer.stop()
         dirty=self.input.toPlainText()!=self.saved_source or self.title_field.text()!=self.card_title or self.summary_field.text()!=self.card_summary
         if dirty and self.window.prefs.get('autosave',True):
@@ -1715,7 +1768,7 @@ class Window(QMainWindow):
     def refresh_folder_filter(self):
         paths = {path: self.vault.is_locked(path) for path in self.folder_items}
         for path, item in self.folder_items.items():
-            item.setIcon(0, icon('lock') if paths[path] else QIcon())
+            item.setIcon(0, icon('lock' if paths[path] else 'folder'))
         blocked = self.folder_filter.blockSignals(True)
         try:
             self.folder_filter.set_folders(paths, self.vault_pref('search_folders', []),
@@ -1808,7 +1861,9 @@ class Window(QMainWindow):
         menu = QMenu(self)
         menu.addAction(icon('folder'), 'Mở vault khác…', self.open_vault)
         menu.addAction(icon('folder-plus'), 'Tạo vault mới…', self.new_vault)
-        if self.vault:menu.addAction('Thùng rác của vault…',self.open_vault_trash)
+        if self.vault:
+            menu.addAction(icon('folder-plus'), 'Nhập dự án từ ZIP…', self.import_github_project)
+            menu.addAction('Thùng rác của vault…',self.open_vault_trash)
         recent = self.prefs.get('recent_vaults', [])
         if recent:
             menu.addSeparator()
@@ -1816,6 +1871,66 @@ class Window(QMainWindow):
             action = menu.addAction(Path(root).name + ' — ' + root)
             action.triggered.connect(lambda checked=False, path=root: self.load(path))
         menu.exec(self.vault_label.mapToGlobal(self.vault_label.rect().topLeft()))
+
+    def export_project(self, folder):
+        from project_import import export_project
+        from PyQt6.QtCore import QStandardPaths
+
+        downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        directory = Path(downloads) if downloads and Path(downloads).is_dir() else Path.home()
+        filename, _ = QFileDialog.getSaveFileName(
+            self, 'Nén dự án Vision Law', str(directory / (Path(folder).name + '.zip')), 'Tệp ZIP (*.zip)')
+        if not filename:
+            return
+        if not filename.lower().endswith('.zip'):
+            filename += '.zip'
+            if Path(filename).exists() and QMessageBox.question(
+                    self, 'Thay thế tệp ZIP?', f'Tệp {filename} đã tồn tại. Bạn muốn thay thế tệp này?'
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        for document in list(self.documents.values()):
+            if (document.name.startswith(folder + '/') and not self.vault.is_locked(document.name)
+                    and not document.save()):
+                return
+        if not self.save_layout():
+            return
+        try:
+            notes, boards, missing = export_project(self.vault, folder, filename)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+            QMessageBox.warning(self, 'Không nén được dự án', str(error))
+            return
+        message = f'Đã nén {notes} ghi chú và {boards} bảng vào {filename}'
+        if missing:
+            QMessageBox.information(self, 'Đã nén dự án', message +
+                f'\nCó {missing} thẻ trỏ đến tệp nằm ngoài dự án hoặc đã mất. Các đường dẫn vẫn được giữ trong bảng.')
+        self.statusBar().showMessage(message, 10000)
+
+    def import_github_project(self):
+        if not self.vault:return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, 'Chọn gói Vision Law hoặc ZIP tải từ GitHub', '', 'Tệp ZIP (*.zip)')
+        if not filename or not self.save_layout():return
+        from project_import import import_project
+        from zipfile import BadZipFile
+        try:
+            folder, ids, count, missing = import_project(
+                self.vault, filename, (board['id'] for board in self.boards.data['boards']))
+        except (OSError, ValueError, BadZipFile, RuntimeError, KeyError, TypeError, NotImplementedError) as error:
+            QMessageBox.warning(self, 'Không nhập được dự án', str(error))
+            return
+        self.reload(preserve_documents=True)
+        if folder not in self.folder_items:return
+        item = self.folder_items[folder]
+        if not item.isHidden():
+            self.list.setCurrentItem(item)
+            self.list.scrollToItem(item)
+        if ids and not self.documents:
+            self.open_board_id(ids[0])
+        message = f'Đã nhập {folder} vào {self.vault.root.name} · {count} ghi chú · {len(ids)} bảng'
+        if missing:
+            QMessageBox.information(self, 'Đã nhập dự án', message +
+                f'\nCó {missing} thẻ trỏ đến tệp không có trong ZIP. Các đường dẫn này được giữ trong bảng.')
+        self.statusBar().showMessage(message, 10000)
 
     def open_vault_trash(self):
         if not self.vault:return
@@ -1908,7 +2023,7 @@ class Window(QMainWindow):
             self.vault_label.setText(vault.root.name)
             recent = [str(vault.root)] + [r for r in self.prefs.get("recent_vaults", []) if r != str(vault.root)]
             self.prefs.set("recent_vaults", recent[:8])
-            for i, name in enumerate(names):
+            for i, name in enumerate(self.board_item_paths()):
                 pos = positions.get(name, [(i % 3) * 310, (i // 3) * 180])
                 if not isinstance(pos, list) or len(pos) != 2 or not all(isinstance(v, (int, float)) for v in pos):
                     pos = [(i % 3) * 310, (i // 3) * 180]
@@ -1916,6 +2031,7 @@ class Window(QMainWindow):
                     card = Card(self.board, name, pos)
                     self.board.cards[name] = card
                     self.board.scene().addItem(card)
+            for name in names:
                 parent = self.list.invisibleRootItem()
                 prefix = ''
                 for folder in Path(name).parts[:-1]:
@@ -1925,6 +2041,7 @@ class Window(QMainWindow):
                         folders[prefix].setData(0,Qt.ItemDataRole.UserRole+1,prefix)
                     parent = folders[prefix]
                 item = ExplorerItem(parent, [Path(name).stem])
+                item.setIcon(0,icon('note'))
                 item.setData(0, Qt.ItemDataRole.UserRole, name)
                 item.setToolTip(0, name)
                 self.tree_items[name] = item
@@ -1938,6 +2055,7 @@ class Window(QMainWindow):
                     parent=folders[prefix]
                 item=ExplorerItem(parent,[Path(relative).stem]);item.setIcon(0,icon('board'));item.setData(0,BOARD,entry['id']);item.setToolTip(0,relative)
                 self.board_tree_items[entry['id']]=item
+            self.list.sync_file_labels()
             self.refresh_folder_filter()
             self.list.sortItems(0, Qt.SortOrder.AscendingOrder)
             expanded = self.vault_pref('expanded', [])
@@ -1990,7 +2108,7 @@ class Window(QMainWindow):
         if self.vault and self.boards and self.active_board:
             try:
                 data = self.boards.get(self.active_board)
-                known=set(self.names)
+                known=set(self.board_item_paths())
                 missing = {name:pos for name,pos in data['positions'].items() if name not in known}
                 data['positions'] = {**missing, **{name:[card.x(),card.y()] for name,card in self.board.cards.items()}}
                 # Missing notes remain in the saved board rather than silently disappearing.
@@ -2028,7 +2146,7 @@ class Window(QMainWindow):
         self.board.show_palette(None)
         self.board.cards, self.board.edges = {}, []
         self.board.scene().clear()
-        known=set(self.names)
+        known=set(self.board_item_paths())
         for name,position in self.boards.get(identity)['positions'].items():
             if name not in known: continue
             card = Card(self.board,name,position)
@@ -2100,8 +2218,11 @@ class Window(QMainWindow):
         name,ok=QInputDialog.getText(self,'Đổi tên bảng','Tên:',text=data['name'])
         if ok and name.strip():
             try:
-                self.boards.rename(data['id'],name.strip())
-                self.reload()
+                target=name.strip().removesuffix('.vlaw')
+                self.vault.validate_name(target)
+                source=self.boards.relative_path(data['id'])
+                destination=str(Path(source).with_name(target+'.vlaw'))
+                if source!=destination:self.list.relocate(source,destination)
             except Exception as error:QMessageBox.warning(self,'Không đổi tên bảng được',str(error))
 
     def delete_note_from_vault(self,name):
@@ -2109,9 +2230,16 @@ class Window(QMainWindow):
         item=self.tree_items.get(name)
         if item is not None:self.list.trash_item(item,from_board=True)
 
+    def board_item_paths(self):
+        return [*self.names, *self.boards.item_paths()]
+
+    def add_board_card(self,identity):
+        if identity!=self.active_board:
+            self.add_to_board([self.boards.relative_path(identity)])
+
     def add_to_board(self,names):
         if not self.active_board or self.board.view_only:return
-        count=len(self.board.cards);known=set(self.names);added=[]
+        count=len(self.board.cards);known=set(self.board_item_paths());added=[]
         for name in names:
             if name not in known or name in self.board.cards or self.vault.is_locked(name):continue
             self.boards.get(self.active_board).setdefault('styles',{}).setdefault(name,{'tier':10,'color':COLORS[9],'custom_color':False})
@@ -2131,7 +2259,10 @@ class Window(QMainWindow):
         from note_picker import NotePicker
         dialog=NotePicker(self)
         if dialog.exec()==QDialog.DialogCode.Accepted:
-            if dialog.board_to_insert:
+            if dialog.board_card_to_insert:
+                self.add_board_card(dialog.board_card_to_insert)
+                self.fit()
+            elif dialog.board_to_insert:
                 self.show_board_page();self.board.placement.start(dialog.board_to_insert)
             else:self.add_to_board(dialog.selected_names());self.fit()
 
@@ -2209,7 +2340,8 @@ class Window(QMainWindow):
                 index=self.vault.reference_index;index.paths[relative]=self.vault.root/relative;index.update(relative,text)
             self._note_details[relative]=details(text,relative)
             parent=self.folder_items.get(folder,self.list.invisibleRootItem())
-            item=ExplorerItem(parent,[Path(relative).stem]);item.setData(0,Qt.ItemDataRole.UserRole,relative);item.setToolTip(0,relative);self.tree_items[relative]=item
+            item=ExplorerItem(parent,[Path(relative).stem]);item.setIcon(0,icon('note'));item.setData(0,Qt.ItemDataRole.UserRole,relative);item.setToolTip(0,relative);self.tree_items[relative]=item
+            self.list.sync_file_labels([relative])
             # Insert one row in the existing order instead of reloading/sorting the vault.
             end=parent.childCount()-1;left,right=0,end
             while left<right:
@@ -2287,6 +2419,10 @@ class Window(QMainWindow):
         for item in self.documents.values():item.refresh_stack()
 
     def edit(self, name):
+        if Path(name).suffix.lower()=='.vlaw':
+            identity=self.boards.identity_for_path(name)
+            if identity and identity!=self.active_board:self.open_board_id(identity)
+            return
         if self.boards and not self.active_board:
             self.open_board()
             if not self.active_board:return
@@ -2352,9 +2488,10 @@ class Window(QMainWindow):
                     in_scope = not scope or any(relative == folder or relative.startswith(folder + '/') for folder in scope)
                     locked = bool(self.vault and self.vault.is_locked(relative))
                     searchable = mode in ('all', 'custom') or (mode == 'locked' and locked) or (mode == 'unlocked' and not locked)
-                    show = in_scope and searchable and folded_query in name.casefold() and (
-                        kind == 0 or (kind == 1 and bool(note)) or (kind == 2 and bool(board))
-                    )
+                    # Empty folders must remain available for creating files while browsing.
+                    matches_type = (kind == 0 or (kind == 1 and bool(note)) or
+                                    (kind == 2 and bool(board)) or (folder is not None and not query))
+                    show = in_scope and searchable and matches_type and folded_query in name.casefold()
                 if item.isHidden() == show:
                     item.setHidden(not show)
                 return show
@@ -2400,8 +2537,33 @@ class Window(QMainWindow):
                 self.board.centerOn(rect.center())
             self.update_zoom_display();self.board.history.changed()
 
+    def restore_workspace(self):
+        if not self.vault:return
+        state = self.vault_pref('workspace_session', {})
+        self.sidebar_width = state.get('sidebar_width', self.sidebar_width)
+        sizes = state.get('sidebar_sizes')
+        if sizes:self.sidebar_split.setSizes(sizes)
+        if state.get('sidebar_hidden', False):self.toggle_sidebar()
+        self.search.setText(state.get('search', ''))
+        self.desk.restore_session(state.get('desk', {}))
+
     def closeEvent(self, event):
+        open_documents = dict(self.documents)
+        desk_state = self.desk.session_state()
+        workspace = {'desk':desk_state,'sidebar_width':self.sidebar_width,
+                     'sidebar_sizes':self.sidebar_split.sizes(),
+                     'sidebar_hidden':self.note_sidebar.isHidden(),'search':self.search.text()}
+        geometry = self.saveGeometry()
         if self.close_documents() and self.save_layout():
+            if self.vault:
+                # A pending title can rename the file while the editor closes.
+                for group in desk_state['groups']:
+                    for pane in group['panes']:
+                        for note in pane['notes']:
+                            note['name'] = open_documents[note['name']].name
+                self.set_vault_pref('workspace_session', workspace)
+            self.prefs.set('window_geometry', geometry)
+            self.prefs.store.sync()
             self.layout_timer.stop()
             self.board.history.tim.stop()
             self.board.cancel_edge_click()
@@ -2435,13 +2597,22 @@ def main():
     arguments=[arg for arg in sys.argv[1:] if not arg.startswith('--')]
     root=Path(arguments[0]).expanduser() if arguments else default_vault()
     window=Window(root);app.vision_window=window
-    if '--smoke-test' not in sys.argv:offer_recovery(window)
+    smoke_test = '--smoke-test' in sys.argv
+    if not smoke_test:
+        geometry = window.prefs.get('window_geometry', QByteArray())
+        if geometry:window.restoreGeometry(geometry)
     recovery_timer=QTimer(window);recovery_timer.setInterval(5000)
     recovery_timer.timeout.connect(lambda:save_recovery(window));recovery_timer.start()
     app.aboutToQuit.connect(lambda:save_recovery(window))
     window.show()
-    QTimer.singleShot(0,lambda:(window.restore_board_view(),window.board.history.activate()))
-    if '--smoke-test' in sys.argv:
+    def restore_startup():
+        window.restore_board_view()
+        window.board.history.activate()
+        if not smoke_test:
+            window.restore_workspace()
+            offer_recovery(window)
+    QTimer.singleShot(0,restore_startup)
+    if smoke_test:
         def smoke():
             try:
                 if smoke_errors:raise RuntimeError('; '.join(smoke_errors))

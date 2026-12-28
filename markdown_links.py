@@ -40,6 +40,7 @@ def apply_accents(view):
             text=block.text()
             for match in re.finditer(r'https?://[^\s]+|mailto:[^\s]+|\*\*|__|~~|==|`+|</?u>|^#{1,6}(?= )|\[\^[^\]]+\]|[\[\]()]',text):add(block.position()+len(text[:match.start()].encode('utf-16-le'))//2,len(match[0].encode('utf-16-le'))//2)
         block=block.next()
+    if hasattr(view,'inline_comments'):selections.extend(view.inline_comments.accents())
     view.setExtraSelections(selections)
 
 def normalized_url(value):

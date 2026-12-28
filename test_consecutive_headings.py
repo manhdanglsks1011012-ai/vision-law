@@ -26,13 +26,13 @@ class ConsecutiveHeadingTests(unittest.TestCase):
         self.assertEqual(heading_level(first),1);self.assertEqual(heading_level(second),1)
         source=e.toPlainText();self.assertIn('# **First**',source);self.assertIn('# **Second**',source)
         e.heading_folding.toggle(first);self.assertTrue(second.isVisible())
-    def test_toolbar_second_h1_survives_source_reveal_and_focus_out(self):
+    def test_toolbar_second_h1_survives_focus_changes(self):
         e=self.editor('# First\n\nSecond');e.moveCursor(QTextCursor.MoveOperation.End)
         toolbar=FormattingToolbar(e);self.addCleanup(toolbar.close);toolbar.headings.activated.emit(1)
         e.refresh_cursor_blocks();self.assertEqual(toolbar.headings.currentIndex(),1)
         e.clearFocus();e.refresh_cursor_blocks()
         block=e.document().find('Second').block();self.assertEqual(heading_level(block),1)
-        e.moveCursor(QTextCursor.MoveOperation.End);e.insertPlainText('!');self.assertIn('# **Second!**',e.toPlainText())
+        e.moveCursor(QTextCursor.MoveOperation.End);e.insertPlainText('!');self.assertIn('# Second!',e.toPlainText())
 
     def test_three_same_level_headings_survive_navigation_reload_and_folding(self):
         source='# **First**\n\nBody one\n\n# **Second**\n\nBody two\n\n# **Third**\n\nBody three'

@@ -48,6 +48,30 @@ class DropNoteBoardTests(unittest.TestCase):
                 center=board.mapFromScene(board.cards[a].mapToScene(board.cards[a].rect().center()))
                 self.assertLess((center-board.viewport().rect().center()).manhattanLength(),4)
             finally:w.close()
+    def test_board_drop_places_square_card_and_rejects_current_board(self):
+        with tempfile.TemporaryDirectory() as root:
+            Vault(root).create('A')
+            w=Window(root);w.show()
+            try:
+                parent=w.active_board
+                child=w.boards.create('Child')
+                w.show_board(parent)
+                board=w.board
+                path=w.boards.relative_path(child)
+                point=QPoint(250,200)
+                position=board.mapToScene(point)
+                event,state=self.event(w,path,point)
+                board.dragMoveEvent(event)
+                self.assertEqual(board.drop_preview.rect().width(),board.drop_preview.rect().height())
+                board.dropEvent(event)
+                self.assertTrue(state['accepted'])
+                self.assertEqual(board.cards[path].pos(),position)
+                self.assertEqual(w.active_board,parent)
+                self.assertTrue((w.vault.root/path).exists())
+                event,state=self.event(w,w.boards.relative_path(parent),point)
+                board.dropEvent(event)
+                self.assertFalse(state['accepted'])
+            finally:w.close()
     def test_cancel_and_non_note_drop_do_not_change_board(self):
         with tempfile.TemporaryDirectory() as root:
             v=Vault(root);v.create_folder('Folder');a=v.create('A');w=Window(root);w.show()

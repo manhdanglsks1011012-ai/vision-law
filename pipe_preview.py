@@ -87,6 +87,7 @@ class PipePreviewPanel(QFrame):
             font.setBold(True)
             label.setFont(font)
         self.content.addWidget(label)
+        label.show()
 
     def add_note(self, name, title):
         self.add_label(title, bold=True)
@@ -95,7 +96,8 @@ class PipePreviewPanel(QFrame):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(5)
         for action, glyph, description in (
-            ('open', 'note', 'Mở ghi chú'),
+            ('open', 'board' if Path(name).suffix.lower()=='.vlaw' else 'note',
+             'Mở bảng' if Path(name).suffix.lower()=='.vlaw' else 'Mở ghi chú'),
             ('go', 'fit', 'Đi đến thẻ trên bảng'),
         ):
             button = QToolButton()
@@ -109,8 +111,10 @@ class PipePreviewPanel(QFrame):
                 button.setEnabled(name in self.board.cards)
             button.clicked.connect(lambda checked=False, n=name, a=action: self.note_action(n, a))
             row.addWidget(button)
+            button.show()
         row.addStretch()
         self.content.addWidget(actions)
+        actions.show()
 
     def show_pipe(self, item, position):
         if self.contains_pointer() or (self.isVisible() and self.pipe is item):
@@ -140,8 +144,10 @@ class PipePreviewPanel(QFrame):
             for name, title in notes.items():
                 self.add_note(name, title)
 
+        self.content.invalidate()
         self.content.activate()
-        self.resize(self.width(), self.sizeHint().height())
+        height=max(self.sizeHint().height(),self.content.heightForWidth(self.width()))
+        self.resize(self.width(),height)
         x = max(0, min(position.x() + 2, area.width() - self.width()))
         y = position.y() + 2
         if y + self.height() > area.height():
@@ -176,7 +182,7 @@ class PipePreviewPanel(QFrame):
 
         self.dismiss.stop()
         self.hide()
-        if action == 'open' and name in self.board.window.names:
+        if action == 'open' and (name in self.board.window.names or self.board.window.boards.identity_for_path(name)):
             self.board.window.edit(name)
         elif action == 'go':
             reveal_card(self.board.window, name, zoom=0.8)

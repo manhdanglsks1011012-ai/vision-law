@@ -1,5 +1,5 @@
 from pathlib import Path
-from PyQt6.QtCore import Qt, QPointF, QPoint, QItemSelectionModel
+from PyQt6.QtCore import Qt, QPointF, QPoint, QSize, QItemSelectionModel
 from PyQt6.QtGui import QPainter, QPen, QColor, QDrag
 from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem, QMenu, QInputDialog, QMessageBox
 from icons import icon
@@ -57,9 +57,10 @@ class Explorer(QTreeWidget):
         self.setUniformRowHeights(True)
         self.setExpandsOnDoubleClick(False)
         self.setDragEnabled(True)
-        self.setAcceptDrops(False)
+        self.setDragDropMode(self.DragDropMode.DragDrop)
+        self.setAcceptDrops(True)
         self.setDropIndicatorShown(False)
-        self.setDragDropMode(self.DragDropMode.DragOnly)
+        self.setIconSize(QSize(16,16))
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
@@ -73,6 +74,8 @@ class Explorer(QTreeWidget):
         self._branch_ancestors = set()
         self._rail_pens = (QPen(QColor('#424242'), 1), QPen(QColor('#626069'), 1))
         self.rebuilding=False
+        from explorer_drag import DropHint
+        self.drop_hint=DropHint(self)
 
     def sortItems(self,column,order):
         self._sort_mode=self.window.vault_pref('sort','name-asc') if self.window.vault else 'name-asc';self._sort_cache={}
@@ -241,6 +244,8 @@ class Explorer(QTreeWidget):
         menu.addAction('Thùng rác của vault…',self.window.open_vault_trash)
         folder = item.data(0, FOLDER) if item else None
         if folder is not None:
+            menu.addAction(icon('folder'), 'Nén dự án thành ZIP…',
+                           lambda: self.window.export_project(folder))
             locked_here = folder in self.window.vault.locked_folders
             action = menu.addAction(icon('lock'), 'Mở khóa thư mục' if locked_here else 'Khóa thư mục',
                                     lambda: self.window.toggle_folder_lock(folder))
@@ -358,6 +363,20 @@ class Explorer(QTreeWidget):
     def relative(self,item):
         return item.data(0,NOTE) or (self.window.boards.relative_path(item.data(0,BOARD)) if item.data(0,BOARD) else item.data(0,FOLDER))
 
+    def sync_file_labels(self,paths=None):
+        window=self.window
+        boards={window.boards.relative_path(identity):item for identity,item in window.board_tree_items.items()}
+        if paths is None:
+            pairs=[(str(Path(path).with_suffix('.md')),path) for path in boards]
+        else:
+            pairs=[(str(Path(path).with_suffix('.md')),str(Path(path).with_suffix('.vlaw'))) for path in paths]
+        for note_path,board_path in pairs:
+            note=window.tree_items.get(note_path)
+            board=boards.get(board_path)
+            for item,path in ((note,note_path),(board,board_path)):
+                if item is not None:
+                    item.setText(0,Path(path).name if note is not None and board is not None else Path(path).stem)
+
     def rename(self,item):
         if not item: return
         relative=self.relative(item)
@@ -401,14 +420,59 @@ class Explorer(QTreeWidget):
 
     def startDrag(self,supportedActions):
         item=self.currentItem()
-        # Dragging out to the board remains available for notes only.
-        if not item or item.data(0,NOTE) is None or self.window.vault.is_locked(item.data(0, NOTE)):return
+        if not item or (item.data(0,NOTE) is None and not item.data(0,BOARD)):return
+        source=self.relative(item)
+        if self.window.vault.is_locked(source):return
         from explorer_drag import MIME,drag_pixmap
-        source=self.relative(item);mime=self.mimeData([item]);mime.setData(MIME,source.encode('utf-8'))
+        mime=self.mimeData([item]);mime.setData(MIME,source.encode('utf-8'))
         drag=QDrag(self);drag.setMimeData(mime);drag.setPixmap(drag_pixmap(item,source));drag.setHotSpot(QPoint(20,18))
-        drag.exec(Qt.DropAction.CopyAction,Qt.DropAction.CopyAction)
+        drag.exec(Qt.DropAction.CopyAction|Qt.DropAction.MoveAction,Qt.DropAction.CopyAction)
 
-    def dragEnterEvent(self,event):event.ignore()
-    def dragMoveEvent(self,event):event.ignore()
-    def dragLeaveEvent(self,event):event.ignore()
-    def dropEvent(self,event):event.ignore()
+    def dragged_file(self,event):
+        from explorer_drag import MIME
+        if event.source() is not self or not self.window.vault or not event.mimeData().hasFormat(MIME):return None
+        try:source=bytes(event.mimeData().data(MIME)).decode('utf-8')
+        except UnicodeDecodeError:return None
+        if source not in self.window.tree_items and not self.window.boards.identity_for_path(source):return None
+        return source if not self.window.vault.is_locked(source) else None
+
+    def drop_location(self,source,point):
+        item=self.itemAt(point)
+        folder=item.data(0,FOLDER) if item else ''
+        if folder is None:return None,None
+        destination=str(Path(folder)/Path(source).name)
+        blocked=(destination==source or self.window.vault.is_locked(folder)
+                 or (self.window.vault.root/destination).exists()
+                 or (self.window.vault.root/destination).is_symlink())
+        return folder,None if blocked else destination
+
+    def dragEnterEvent(self,event):
+        if self.dragged_file(event):
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:event.ignore()
+
+    def dragMoveEvent(self,event):
+        source=self.dragged_file(event)
+        folder,destination=self.drop_location(source,event.position().toPoint()) if source else (None,None)
+        if folder is None:self.drop_hint.clear()
+        else:self.drop_hint.show_target(folder,valid=bool(destination))
+        if destination:
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:event.ignore()
+
+    def dragLeaveEvent(self,event):
+        self.drop_hint.clear()
+        event.accept()
+
+    def dropEvent(self,event):
+        self.drop_hint.clear()
+        source=self.dragged_file(event)
+        folder,destination=self.drop_location(source,event.position().toPoint()) if source else (None,None)
+        if not destination or not self.relocate(source,destination):
+            event.ignore()
+            return
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+        self.window.statusBar().showMessage('Đã chuyển “'+Path(source).name+'” vào '+(folder or 'gốc vault'),5000)

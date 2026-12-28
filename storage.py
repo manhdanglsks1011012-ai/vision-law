@@ -161,11 +161,11 @@ class Vault:
             return
         self.save(source, text.rstrip() + '\n\n[[' + destination + ']]\n', rev)
 
-    def relocate(self, relative, destination):
+    def relocate(self, relative, destination, *, preserve_backup=False):
         """Move a note/folder and preserve resolved wikilinks and board positions."""
-        self.relocate_paths([(relative, destination)])
+        self.relocate_paths([(relative, destination)], keep_backups={relative} if preserve_backup else ())
 
-    def relocate_paths(self, moves):
+    def relocate_paths(self, moves, *, keep_backups=()):
         """Validate and apply a group of path changes in one vault transaction."""
         paths = []
         destinations = set()
@@ -225,18 +225,18 @@ class Vault:
             if payload.get('format')!='vision-law-board':raise ValueError('Tệp bảng không hợp lệ: '+str(file))
             rewrite_board(payload['board'])
             relative=str(file.relative_to(self.root));new_relative=mapped(relative)
-            payload['board']['name']=Path(new_relative).stem
+            if new_relative!=relative and Path(new_relative).stem!=Path(relative).stem:
+                payload['board']['name']=Path(new_relative).stem
+            if json.loads(original)==payload:continue
+            self.require_unlocked(relative)
             updated = json.dumps(payload,ensure_ascii=False,indent=2)
-            if self.is_locked(relative):
-                if json.loads(original) != payload:
-                    self.require_unlocked(relative)
-                continue
             board_files.append((relative,new_relative,original,updated))
         for name, (_, revision) in originals.items():
             if self.read(name)[1] != revision:
                 raise ConflictError('Vault đã thay đổi. Hãy tải lại trước khi di chuyển.')
         for name in changes:
-            atomic_write(self.root / '.vision-law/backups' / name, originals[name][0])
+            if name not in keep_backups:
+                atomic_write(self.root / '.vision-law/backups' / name, originals[name][0])
         for relative,new_relative,original,updated in board_files:
             if original!=updated:atomic_write(self.root/'.vision-law'/'board-backups'/relative,original)
         moved = []
@@ -299,12 +299,15 @@ def remap_board_paths(board,mapped):
             elif endpoint['kind']=='edge':endpoint['edge']=[mapped(name) for name in endpoint['edge']]
     board['positions'] = {mapped(n): position for n,position in board['positions'].items()}
     board['edges'] = [[mapped(a),mapped(b)] for a,b in board['edges']]
-    board['dossiers'] = {mapped(n):{side:[{**g,'members':[mapped(member) for member in g.get('members',[])]} for g in groups] for side,groups in config.items()} for n,config in board.get('dossiers',{}).items()}
-    board['styles'] = {mapped(n):style for n,style in board.get('styles',{}).items()}
-    board['edge_categories'] = {'\n'.join(mapped(n) for n in key.split('\n')):values for key,values in board.get('edge_categories',{}).items()}
-    board['hidden_references'] = ['\n'.join(mapped(n) for n in key.split('\n')) for key in board.get('hidden_references',[])]
-    board['edge_styles'] = {'\n'.join(mapped(n) for n in key.split('\n')):style for key,style in board.get('edge_styles',{}).items()}
-    board['ports'] = {'\n'.join(mapped(n) for n in key.split('\n')):ports for key,ports in board.get('ports',{}).items()}
+    if 'dossiers' in board:
+        board['dossiers'] = {mapped(n):{side:[{**g,'members':[mapped(member) for member in g['members']]} if 'members' in g else g for g in groups] for side,groups in config.items()} for n,config in board['dossiers'].items()}
+    if 'styles' in board:
+        board['styles'] = {mapped(n):style for n,style in board['styles'].items()}
+    if 'hidden_references' in board:
+        board['hidden_references'] = ['\n'.join(mapped(n) for n in key.split('\n')) for key in board['hidden_references']]
+    for field in ('edge_categories', 'edge_styles', 'ports'):
+        if field in board:
+            board[field] = {'\n'.join(mapped(n) for n in key.split('\n')):value for key,value in board[field].items()}
 
 def rewrite_note_links(vault,text,source,notes,mapped):
     """Rewrite resolved wikilinks and relative Markdown links, excluding code."""

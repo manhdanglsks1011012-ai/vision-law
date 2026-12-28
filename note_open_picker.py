@@ -8,7 +8,7 @@ from card_visuals import details
 from icons import icon
 
 class NoteOpenPicker(QDialog):
-    def __init__(self,window,names=None, *, board_search=False):
+    def __init__(self,window,names=None, *, board_search=False, remember_scope=True):
         super().__init__(window);self.window=window;self.setWindowTitle('Mở ghi chú');self.setModal(True)
         self.board_search = board_search
         layout=QVBoxLayout(self);layout.setSpacing(10)
@@ -31,14 +31,31 @@ class NoteOpenPicker(QDialog):
             for col in range(3):item.setToolTip(col,title+'\n'+name)
             self.listing.addTopLevelItem(item);self.rows[name]=item;self.index[name]=(title,folder,summary,bool(doc))
         self.populate_folders()
+        if remember_scope and not self.board_search:
+            filters = window.vault_pref('note_open_filters', {})
+            self.folder.setCurrentIndex(max(0,self.folder.findData(filters.get('folder'))))
+            self.recursive.setChecked(filters.get('recursive',True))
+            self.only_open.setChecked(filters.get('only_open',False))
         self.listing.setSortingEnabled(True);self.listing.sortItems(0,Qt.SortOrder.AscendingOrder);layout.addWidget(self.listing,1)
         self.info=QLabel();self.info.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(self.info)
         self.summary=QLabel();self.summary.setTextFormat(Qt.TextFormat.PlainText);self.summary.setWordWrap(True);self.summary.setMaximumHeight(55);self.summary.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed);layout.addWidget(self.summary)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Open|QDialogButtonBox.StandardButton.Cancel);self.open_button=buttons.button(QDialogButtonBox.StandardButton.Open);self.open_button.setText('Mở ghi chú');self.open_button.setDefault(True);buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Hủy')
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);layout.addWidget(buttons)
         self.search.textChanged.connect(self.apply_filters);self.folder.currentIndexChanged.connect(self.apply_filters);self.recursive.toggled.connect(self.apply_filters);self.only_open.toggled.connect(self.apply_filters)
+        if remember_scope and not self.board_search:
+            self.folder.currentIndexChanged.connect(self.remember_filters)
+            self.recursive.toggled.connect(self.remember_filters)
+            self.only_open.toggled.connect(self.remember_filters)
         self.listing.currentItemChanged.connect(self.update_selection);self.listing.itemActivated.connect(lambda *_:self.accept());self.search.returnPressed.connect(self.accept)
         self.apply_filters();available=self.screen().availableGeometry();self.resize(min(760,available.width()-40),min(540,available.height()-60));self.search.setFocus()
+
+    def remember_filters(self,*_):
+        self.window.set_vault_pref('note_open_filters',{
+            'folder':self.folder.currentData(),
+            'recursive':self.recursive.isChecked(),
+            'only_open':self.only_open.isChecked(),
+        })
+
     def populate_folders(self):
         self.folder.clear()
         self.folder.addItem('Toàn bộ bảng' if self.board_search else 'Toàn bộ vault', None)

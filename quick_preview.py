@@ -1,7 +1,7 @@
 """Non-modal, scrollable note preview anchored to a selected board card."""
 import re
 from PyQt6.QtCore import Qt,QPoint,QRect,QEvent
-from PyQt6.QtWidgets import QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QTextBrowser,QApplication
+from PyQt6.QtWidgets import QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QTextBrowser,QApplication,QToolTip
 from card_visuals import META,details
 from portable_refs import strip_references
 from reading_view import render_markdown
@@ -60,7 +60,12 @@ class QuickPreview(QFrame):
             from live_editor import hide_wikilinks
             from note_images import set_context
             set_context(self.body,w.vault.root,name)
-            render_markdown(self.body,hide_wikilinks(body)[0]);self.reposition();self.show();self.raise_()
+            render_markdown(self.body,hide_wikilinks(body)[0]);self.reposition()
+            panel=self.board.pipe_preview_panel
+            panel.dismiss.stop()
+            panel.hide()
+            QToolTip.hideText()
+            self.show();self.raise_()
         except OSError:self.hide()
     def reposition(self):
         card=self.board.cards.get(self.name)

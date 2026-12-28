@@ -28,11 +28,28 @@ class HighlightTests(unittest.TestCase):
         e.selectAll();e.wrap('==');self.assertEqual(e.toPlainText(),'==hello==')
         e.undo();self.assertEqual(e.toPlainText(),'hello')
         e.redo();self.assertEqual(e.toPlainText(),'==hello==')
-    def test_leaving_active_source_line_keeps_highlight(self):
+
+    def test_remove_highlight_from_mixed_selection_keeps_text_editable(self):
+        editor=LiveEditor('==hello== world')
+        editor.show()
+        try:
+            editor.selectAll()
+            editor.inline_comments.show_toolbar()
+            self.assertEqual(editor.inline_comments.highlight_button.text(),'Bỏ tô sáng')
+            editor.inline_comments.highlight_button.click()
+            self.assertEqual(editor.toPlainText(),'hello world')
+            editor.undo()
+            editor.setTextCursor(editor.document().find('hello'))
+            QTest.keyClick(editor,Qt.Key.Key_Delete)
+            self.assertEqual(editor.visibleText(),' world')
+            self.assertNotIn('==',editor.toPlainText())
+        finally:
+            editor.close()
+    def test_moving_into_and_out_of_line_keeps_highlight_rendered(self):
         e=LiveEditor('==hello==\n\nnext');e.show();e.setFocus();self.app.processEvents()
         try:
             e.moveCursor(QTextCursor.MoveOperation.Start);e.refresh_cursor_blocks()
-            self.assertIn('==hello==',e.document().firstBlock().text())
+            self.assertEqual(e.document().firstBlock().text(),'hello')
             e.moveCursor(QTextCursor.MoveOperation.End);e.refresh_cursor_blocks()
             self.assertEqual(e.document().firstBlock().text(),'hello')
             self.assertTrue(self.highlighted(e.document()))
@@ -42,6 +59,18 @@ class HighlightTests(unittest.TestCase):
     def test_code_is_literal(self):
         e=LiveEditor('`==hello==`');self.assertIn('==hello==',e.document().toPlainText())
         self.assertFalse(self.highlighted(e.document()))
+
+    def test_legacy_spaces_inside_markers_do_not_merge_highlights(self):
+        editor=LiveEditor('Before == first == between ==second== after')
+        try:
+            self.assertNotIn('==',editor.visibleText())
+            for word,expected in (('first',True),('between',False),('second',True),('after',False)):
+                cursor=editor.document().find(word)
+                self.assertEqual(cursor.charFormat().background().color().name()=='#665522',expected)
+            editor._dirty=True
+            self.assertIn('==first==  between ==second==',editor.toPlainText())
+        finally:
+            editor.close()
 
     def test_paint_mode_button_and_repeated_selections(self):
         e=LiveEditor('hello world again');toolbar=FormattingToolbar(e);button=toolbar.buttons['▰']
@@ -67,12 +96,12 @@ class HighlightTests(unittest.TestCase):
         plain=LiveEditor('hello');plain.set_highlight_mode(True);self.assertEqual(plain.toPlainText(),'hello')
         plain.setReadOnly(True);plain.selectAll();plain.paint_highlight();self.assertEqual(plain.toPlainText(),'hello')
 
-    def test_paint_active_markdown_line(self):
+    def test_paint_active_rendered_line(self):
         e=LiveEditor('**hello**');e.show();e.setFocus();self.app.processEvents()
         try:
-            e.refresh_cursor_blocks();self.assertTrue(e.textCursor().blockFormat().property(__import__('markdown_links').RAW))
-            c=e.textCursor();c.setPosition(2);c.setPosition(7,QTextCursor.MoveMode.KeepAnchor);e.setTextCursor(c)
-            e.set_highlight_mode(True);self.assertEqual(e.toPlainText(),'**==hello==**')
-            e.paint_highlight();self.assertEqual(e.toPlainText(),'**==hello==**')
+            e.refresh_cursor_blocks();self.assertEqual(e.visibleText(),'hello')
+            e.setTextCursor(e.document().find('hello'))
+            e.set_highlight_mode(True);self.assertEqual(e.toPlainText(),'==**hello**==')
+            e.paint_highlight();self.assertEqual(e.toPlainText(),'==**hello**==')
             e.undo();self.assertEqual(e.toPlainText(),'**hello**')
         finally:e.close()

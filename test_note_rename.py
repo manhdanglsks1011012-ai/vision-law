@@ -109,8 +109,30 @@ class RenameIntegrationTests(unittest.TestCase):
                 with patch.object(w.vault,'save_layout',side_effect=OSError('disk error')),patch('app.QMessageBox.warning'):
                     self.assertFalse(doc.save())
                 self.assertTrue(v.path(a).exists());self.assertFalse(v.path('New.md').exists());self.assertIn('Nội dung phải giữ',v.read(a)[0]);self.assertEqual(doc.name,a)
+                self.assertEqual(details(v.read(a)[0],a)[0],'A')
                 self.assertTrue(doc.save());self.assertEqual(doc.name,'New.md');self.assertIn('Nội dung phải giữ',v.read('New.md')[0])
             finally:w.close()
+    def test_renaming_one_note_does_not_publish_another_notes_draft_title(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            first = vault.create('First')
+            second = vault.create('Second')
+            window = Window(root)
+            try:
+                window.edit(first)
+                window.edit(second)
+                other = window.documents[first]
+                other.title_field.setText('Draft')
+                current = window.documents[second]
+                current.title_field.setText('Renamed')
+                self.assertTrue(current.save())
+                self.assertEqual(details(vault.read(first)[0], first)[0], 'First')
+                self.assertEqual(other.title_field.text(), 'Draft')
+                self.assertEqual(current.name, 'Renamed.md')
+                other.title_field.setText('First')
+            finally:
+                window.close()
+
     def test_board_undo_after_rename_uses_new_identity(self):
         with tempfile.TemporaryDirectory() as d:
             v=Vault(d);a=v.create('A');b=v.create('B');w=Window(d);w.prefs.set('autosave',True)

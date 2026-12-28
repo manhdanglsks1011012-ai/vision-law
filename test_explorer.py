@@ -139,6 +139,24 @@ class ExplorerTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_empty_folder_is_visible_in_file_filters_within_scope(self):
+        with tempfile.TemporaryDirectory() as root:
+            vault = Vault(root)
+            folder = vault.create_folder('Bộ Luật Lao Động')
+            window = Window(root)
+            try:
+                window.folder_filter.set_scopes([], 'unlocked')
+                for kind in (1, 2):
+                    window.type_filter.setCurrentIndex(kind)
+                    self.assertFalse(window.folder_items[folder].isHidden())
+                window.search.setText('Điều 1')
+                self.assertTrue(window.folder_items[folder].isHidden())
+                window.search.clear()
+                window.folder_filter.set_scopes([], 'locked')
+                self.assertTrue(window.folder_items[folder].isHidden())
+            finally:
+                window.close()
+
     def test_folder_lock_keeps_notes_readable_and_excludes_search_and_insertion(self):
         from PyQt6.QtCore import QPointF
         from note_picker import NotePicker

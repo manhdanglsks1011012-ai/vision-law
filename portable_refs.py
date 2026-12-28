@@ -45,13 +45,13 @@ def sync(vault,data):
         for pair in pairs:
             if len(pair)!=2:continue
             source,target=pair;key='\n'.join(pair)
-            if source not in known:continue
+            if source not in known or Path(target).suffix.lower()=='.vlaw':continue
             context={'name':board['name'],'categories':[categories[c] for c in board.get('edge_categories',{}).get(key,[]) if c in categories],
                      'note':board.get('edge_styles',{}).get(key,{}).get('label','')}
             contributions.setdefault(source,{ }).setdefault(target,{})[board['id']]=context
         from branch_graph import contributions as branch_contributions
         for source,target,key,context in branch_contributions(board):
-            if source in known:contributions.setdefault(source,{}).setdefault(target,{})[key]=context
+            if source in known and Path(target).suffix.lower()!='.vlaw':contributions.setdefault(source,{}).setdefault(target,{})[key]=context
     previous_contributions=getattr(vault,'_portable_contributions',None)
     affected=notes if previous_contributions is None else sorted(source for source in set(contributions)|set(previous_contributions) if contributions.get(source)!=previous_contributions.get(source))
     updates=[]
